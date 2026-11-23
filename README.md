@@ -100,6 +100,17 @@ Then open **Settings → Elise's mind**, paste your API key and press **Save**. 
 - **Install it properly** (tray, start with Windows): `npm run tauri build`, then run the installer from `src-tauri\target\release\bundle\nsis\`.
 - **Tests**: `npm test` (offline unit tests: recurrence, reminders, undo, scoped edits, scheduler). For the accuracy test, `npm run eval` with `ANTHROPIC_API_KEY` set in the environment or in a `.env` file (see `.env.example`).
 
+## Elise Calendar, the Agent Skill
+
+Elise's calendar brain is also sold on its own as **Elise Calendar**, an Agent Skill on [Agensi.io](https://agensi.io) for AI agents such as Claude Code, Cursor and Codex. You tell your agent what you need ("Schedule a 45-minute sync with the design team tomorrow at 2pm", "Yarın akşam saat 6'da spor ekle") and it lands in your own Google Calendar and on your phone:
+
+- events, repeating events and reminders in plain English or Turkish
+- moving, renaming and cancelling, including one occurrence of a series
+- daily and weekly briefings, smart scheduling ("find me 2 hours for the gym this week") and task planning
+- live sync with your own Google Calendar, or an offline calendar file
+
+The skill is a separate product: its code isn't in this repository, and the Windows app doesn't need it.
+
 ## Limitations and next steps
 
 - **Over-cautious sometimes.** Two of the three test failures are Elise asking a question when she could have acted (for example "Cancel tomorrow's meeting" when there's also a dentist appointment tomorrow). That's the safer way to be wrong, but it's still friction. The third put "the 9th of this month" in the wrong month.
@@ -108,7 +119,7 @@ Then open **Settings → Elise's mind**, paste your API key and press **Save**. 
 - **The accuracy test is single-turn.** It doesn't play through clarification follow-ups, and the set was also used to guide the prompt changes.
 - **Windows-only**, and the overlay can't draw over exclusive-fullscreen games (borderless is fine).
 - **Software rendering.** WebView2 runs with `--disable-gpu`, because FPS-overlay tools (RivaTuner/Afterburner, game overlays) inject into its GPU process and crash it. It costs about 1.7% CPU while the calendar window is open, and 0 when it's in the tray.
-- **No sync.** It's one PC, by design for now. Next: optional CalDAV / Google Calendar sync and a phone companion.
+- **No sync in the app.** It's one PC, by design for now. Live Google Calendar sync exists in the Elise Calendar skill (above); bringing it into the app, plus a phone companion, is next.
 
 ## License
 
