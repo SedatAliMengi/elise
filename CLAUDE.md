@@ -19,6 +19,8 @@ Tauri 2 (Rust) + React/TS/Vite. Single user ("Enigma"), local only.
   - Performance without the GPU: never animate inside a large filtered SVG; split moving parts into their own
     layers and animate only transform/opacity on the layer (see `SummonCircle.tsx`, and `Eye.tsx`: base / iris
     layers clipped by the eyelid via `clip-path: url(#…)` / top). Measure with a trace.
+  - `storage.rs` File sizes (Settings → Custom functions): read-only scan of the drives, games found via launchers.
+    **Owner's rule (2026-11-26): Elise must never delete, move or uninstall anything.** Only "Show in folder".
   - `ics.rs` calendar file import/export (Settings, folded at the bottom on purpose; one-time copy, not a sync).
   - **Nihil mode** (typing "nihil" to Elise): `lib/mode.ts` + `styles/nihil.css`. Colours are converted automatically from the existing CSS at the first switch;
     colours set in code must go through `tint()` / `isNihil()`; the eye uses the `HOLLOW` palette in `eyeArt.ts`. Setting: `nihil` in `settings.json`.
@@ -63,8 +65,9 @@ Elise's vault is `C:\Users\Sedat\Desktop\Files\Obsidian Vaults\Elise` (Changelog
 Troubleshooting, Voice Engine, ...). **At the end of every session that changes something, update
 `Current Situation.md` there** (keep its headings; plain `- ` bullets with indented details; never delete
 anything in **Planned**; set `updated:` to today), and add new bugs to `Bug Log.md` / entries to `Changelog.md`.
-**Owner's rule (2026-11-16):** do this after every new feature or fix without being asked, and **ask before
-every GitHub push** (never push on your own).
+**Owner's rule (2026-11-16, repeated 2026-11-26):** after every change, update or fix, update the vault and these
+notes without being asked, and add what went wrong or almost went wrong to the vault's `Lessons.md` (read it
+before starting work); **ask before every GitHub push** (never push on your own).
 
 **Projects feature rule (owner, 2026-11-15):** Elise (the app) only READS each project vault's
 `Current Situation.md` (ViEn's is `ViEn/For Elise.md`) and nothing else: no writing to any vault, no

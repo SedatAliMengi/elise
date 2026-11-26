@@ -14,6 +14,8 @@ import type {
   ReminderPayload,
   Scope,
   Settings,
+  StorageDrive,
+  StorageScan,
   VoiceStatus,
   YearPrompt,
 } from "./types";
@@ -27,6 +29,11 @@ export const api = {
   deleteEvent: (id: string, occStart?: string | null, scope?: Scope) =>
     invoke<void>("delete_event", { id, occStart: occStart ?? null, scope: scope ?? "all" }),
   searchEvents: (query: string) => invoke<CalEvent[]>("search_events", { query }),
+  storageDrives: () => invoke<StorageDrive[]>("storage_drives"),
+  storageLast: () => invoke<StorageScan | null>("storage_last"),
+  storageScan: (drives: string[]) => invoke<void>("storage_scan", { drives }),
+  storageCancel: () => invoke<void>("storage_cancel"),
+  storageShow: (path: string) => invoke<void>("storage_show", { path }),
   icsExport: () => invoke<string>("ics_export"),
   icsImport: (text: string) =>
     invoke<{ added: number; skipped: number; approximated: number; failed: number }>("ics_import", { text }),

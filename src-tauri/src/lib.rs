@@ -10,6 +10,7 @@ mod projects;
 mod recur;
 mod scheduler;
 mod settings;
+mod storage;
 mod stage;
 mod tray;
 mod voice;
@@ -147,6 +148,62 @@ pub fn apply_settings(app: &AppHandle, next: Settings) -> CmdResult<Settings> {
 }
 
 // ---------------- commands: calendar ----------------
+
+// ---------- File sizes (Settings → Custom functions) ----------
+
+static SCAN_CANCEL: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = std::sync::Mutex::new(None);
+
+#[tauri::command]
+fn storage_drives() -> Vec<storage::Drive> {
+    storage::drives()
+}
+
+#[tauri::command]
+fn storage_last(state: tauri::State<AppState>) -> Option<storage::ScanResult> {
+    storage::load(&state.data_dir)
+}
+
+/// Starts a scan in the background: "storage-progress" while it runs, then
+/// "storage-done" with { result } or { error }.
+#[tauri::command]
+fn storage_scan(app: AppHandle, drives: Vec<String>) -> CmdResult<()> {
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let mut c = SCAN_CANCEL.lock().unwrap();
+        if let Some(old) = c.as_ref() {
+            old.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        *c = Some(cancel.clone());
+    }
+    std::thread::spawn(move || {
+        let a = app.clone();
+        let r = storage::scan(&drives, cancel, move |p| {
+            let _ = a.emit("storage-progress", p);
+        });
+        let dir = app.state::<AppState>().data_dir.clone();
+        let payload = match r {
+            Ok(res) => {
+                let _ = storage::save(&dir, &res);
+                serde_json::json!({ "result": res })
+            }
+            Err(e) => serde_json::json!({ "error": e }),
+        };
+        let _ = app.emit("storage-done", payload);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn storage_cancel() {
+    if let Some(c) = SCAN_CANCEL.lock().unwrap().as_ref() {
+        c.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[tauri::command]
+fn storage_show(path: String) -> CmdResult<()> {
+    storage::show(&path)
+}
 
 /// Settings → Calendar file: save the whole calendar as .ics in Downloads.
 #[tauri::command]
@@ -608,6 +665,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             ics_export,
             ics_import,
+            storage_drives,
+            storage_last,
+            storage_scan,
+            storage_cancel,
+            storage_show,
             list_occurrences,
             get_event,
             create_event,

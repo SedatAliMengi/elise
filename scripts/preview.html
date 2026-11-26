@@ -75,13 +75,73 @@
   const PCOLORS = ["#b44cff", "#ff4f6d", "#22b8cf", "#f2a93b", "#4cd6a0", "#5b6cff", "#ff4f8b", "#c9c6d8"];
   window.__calls = [];
   let nextCb = 1;
-  window.__TAURI_INTERNALS__ = {
+  const LISTENERS = {};
+    const emitMock = (event, payload) => (LISTENERS[event] || []).forEach((id) => window["_" + id] && window["_" + id]({ event, id: 0, payload }));
+    const GB = 1e9;
+    const STOR_DRIVES = [
+      { letter: "C", total: 1024 * GB, free: 57 * GB, removable: false },
+      { letter: "D", total: 2000 * GB, free: 1210 * GB, removable: false },
+    ];
+    const sItem = (path, size, category, months) => ({ path, name: path.split("\\").pop(), size, category, modified: Math.floor(Date.now() / 1000) - (months || 3) * 2600000 });
+    const STOR_RESULT = () => ({
+      finishedAt: Math.floor(Date.now() / 1000) - 3600, durationMs: 11200, drives: STOR_DRIVES, scanned: ["C"],
+      files: 2429020, bytes: 967 * GB, skipped: 561,
+      categories: [
+        { category: "other", size: 322 * GB, files: 753268 }, { category: "games", size: 227 * GB, files: 38922 },
+        { category: "apps", size: 194 * GB, files: 360788 }, { category: "system", size: 96 * GB, files: 184612 },
+        { category: "development", size: 53 * GB, files: 754170 }, { category: "caches", size: 29 * GB, files: 179904 },
+        { category: "archives", size: 28 * GB, files: 982 }, { category: "installers", size: 4.1 * GB, files: 34 },
+        { category: "videos", size: 3.5 * GB, files: 2403 }, { category: "music", size: 3 * GB, files: 2859 },
+        { category: "images", size: 2.5 * GB, files: 126001 }, { category: "documents", size: 2.5 * GB, files: 15940 },
+      ],
+      biggestFiles: [
+        sItem("C:\\Users\\you\\AppData\\Local\\Docker\\wsl\\disk\\docker_data.vhdx", 61 * GB, "other", 1),
+        sItem("C:\\pagefile.sys", 24 * GB, "system", 0),
+        sItem("C:\\Users\\you\\Downloads\\ubuntu-24.04.iso", 6.1 * GB, "archives", 9),
+        sItem("C:\\Users\\you\\Videos\\Captures\\Long recording.mp4", 2.4 * GB, "videos", 5),
+        sItem("C:\\Users\\you\\Downloads\\BigSetup.exe", 1.2 * GB, "installers", 14),
+      ],
+      biggestFolders: [
+        sItem("C:\\Program Files (x86)\\Steam\\steamapps\\common", 214 * GB, "games"),
+        sItem("C:\\Users\\you\\AppData\\Local\\Docker", 63 * GB, "other"),
+        sItem("C:\\Windows\\WinSxS", 14 * GB, "other"),
+      ],
+      byCategory: {
+        videos: [sItem("C:\\Users\\you\\Videos\\Captures\\Long recording.mp4", 2.4 * GB, "videos", 5), sItem("C:\\Users\\you\\Videos\\Trip.mov", 0.8 * GB, "videos", 20)],
+        installers: [sItem("C:\\Users\\you\\Downloads\\BigSetup.exe", 1.2 * GB, "installers", 14), sItem("C:\\Users\\you\\Downloads\\tool.msi", 0.3 * GB, "installers", 2)],
+        archives: [sItem("C:\\Users\\you\\Downloads\\ubuntu-24.04.iso", 6.1 * GB, "archives", 9)],
+        development: [sItem("C:\\Users\\you\\Desktop\\Project\\target\\release\\app.pdb", 0.9 * GB, "development", 1)],
+      },
+      games: [
+        { name: "Big Open World", launcher: "Steam", path: "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Big Open World", size: 84 * GB, appId: "10", lastPlayed: Math.floor(Date.now() / 1000) - 260 * 86400 },
+        { name: "Shooter Two", launcher: "Steam", path: "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Shooter Two", size: 44 * GB, appId: "20", lastPlayed: Math.floor(Date.now() / 1000) - 3 * 86400 },
+        { name: "Racing Game", launcher: "Epic", path: "C:\\Program Files\\Epic Games\\RacingGame", size: 12 * GB, appId: "Racer", lastPlayed: null },
+      ],
+      hints: [
+        { text: "1 game not played in 6 months takes 84.0 GB", size: 84 * GB, category: "games" },
+        { text: "Development folders (node_modules, build output, ...) take 53.5 GB; most can be rebuilt", size: 53 * GB, category: "development" },
+      ],
+    });
+    window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: which }, currentWebview: { label: which, windowLabel: which } },
     transformCallback(cb) { const id = nextCb++; window["_" + id] = cb; return id; },
     unregisterCallback() {},
     async invoke(cmd, args) {
       switch (cmd) {
         case "list_occurrences": return OCC.filter((o) => o.start < args.to && o.end > args.from);
+        case "storage_drives": return STOR_DRIVES;
+        case "storage_last": return params.get("fresh") ? null : STOR_RESULT();
+        case "storage_scan": {
+          let files = 0;
+          const t = setInterval(() => {
+            files += 41234;
+            emitMock("storage-progress", { files, bytes: files * 410000, drive: "C:" });
+          }, 200);
+          setTimeout(() => { clearInterval(t); emitMock("storage-done", { result: STOR_RESULT() }); }, Number(params.get("scanms") || 3500));
+          return null;
+        }
+        case "storage_cancel": return null;
+        case "storage_show": return null;
         case "ics_export": return "C:/Users/you/Downloads/Elise calendar 2026-11-19.ics";
         case "ics_import": return { added: 48, skipped: 3, approximated: 1, failed: 0 };
         case "get_settings": return { ...SETTINGS };
@@ -118,7 +178,7 @@
         case "tasks_clear_done": setList(args.projectId, listOf(args.projectId).filter((t) => !t.done)); saveBoard(); return null;
         case "oracle_show": window.__calls.push("oracle_show"); return null;
         case "take_year_prompt": return params.get("prompt") ? { year: CUR, missed: false } : null;
-        case "plugin:event|listen": return nextCb++;
+        case "plugin:event|listen": (LISTENERS[args.event] ||= []).push(args.handler); return nextCb++;
         default: return null;
       }
     },

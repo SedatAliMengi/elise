@@ -8,6 +8,8 @@ import { useVoiceStatus } from "../lib/useSettings";
 interface Props {
   settings: Settings;
   onClose: () => void;
+  /** Settings → Custom functions → File sizes. */
+  onOpenStorage?: () => void;
 }
 
 function Toggle({ label, hint, on, onChange }: { label: string; hint?: string; on: boolean; onChange: (v: boolean) => void }) {
@@ -31,7 +33,7 @@ function comboFrom(e: React.KeyboardEvent): string | null {
   return [...mods, key].join("+");
 }
 
-export default function SettingsPanel({ settings, onClose }: Props) {
+export default function SettingsPanel({ settings, onClose, onOpenStorage }: Props) {
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [keyInput, setKeyInput] = useState("");
   const [keyMsg, setKeyMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -260,6 +262,19 @@ export default function SettingsPanel({ settings, onClose }: Props) {
               </button>
             </div>
           </section>
+          <section>
+            <h4>Custom functions</h4>
+            <div className="set-row">
+              <div>
+                <div className="set-row__label">File sizes</div>
+                <div className="set-row__hint">See what takes up space on your drives: games, videos, biggest files and folders</div>
+              </div>
+              <button className="btn" onClick={() => onOpenStorage?.()}>
+                Open
+              </button>
+            </div>
+          </section>
+
           {/* Out of the way on purpose: a one-time copy to or from other calendar apps. */}
           <details className="set-file">
             <summary>Calendar file (.ics)</summary>

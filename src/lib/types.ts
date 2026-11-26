@@ -145,3 +145,55 @@ export interface ProjectsBoard {
   elise: ProjectTask[];
   projects: Project[];
 }
+
+// ---------- File sizes (Settings → Custom functions) ----------
+
+export type StorageCat =
+  | "games" | "videos" | "images" | "music" | "archives" | "installers"
+  | "documents" | "development" | "apps" | "caches" | "system" | "other";
+
+export interface StorageDrive {
+  letter: string;
+  total: number;
+  free: number;
+  removable: boolean;
+}
+
+export interface StorageItem {
+  path: string;
+  name: string;
+  size: number;
+  modified: number | null;
+  category: StorageCat;
+}
+
+export interface StorageGame {
+  name: string;
+  launcher: string;
+  path: string;
+  size: number;
+  appId: string | null;
+  lastPlayed: number | null;
+}
+
+export interface StorageScan {
+  finishedAt: number;
+  durationMs: number;
+  drives: StorageDrive[];
+  scanned: string[];
+  files: number;
+  bytes: number;
+  skipped: number;
+  categories: { category: StorageCat; size: number; files: number }[];
+  biggestFiles: StorageItem[];
+  biggestFolders: StorageItem[];
+  byCategory: Partial<Record<StorageCat, StorageItem[]>>;
+  games: StorageGame[];
+  hints: { text: string; size: number; category: StorageCat | null }[];
+}
+
+export interface StorageProgress {
+  files: number;
+  bytes: number;
+  drive: string;
+}

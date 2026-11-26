@@ -23,6 +23,7 @@ import MonthView from "./MonthView";
 import ScopeDialog from "./ScopeDialog";
 import ChecklistPanel from "./ChecklistPanel";
 import ProjectsView from "../projects/ProjectsView";
+import StorageView from "../storage/StorageView";
 import SettingsPanel from "./SettingsPanel";
 import TitleBar from "./TitleBar";
 import Toolbar from "./Toolbar";
@@ -52,6 +53,7 @@ export default function CalendarApp() {
   /** Year whose checklist is open, or null. */
   const [checklistYear, setChecklistYear] = useState<number | null>(null);
   const [projectsOpen, setProjectsOpen] = useState(() => new URLSearchParams(window.location.search).get("view") === "projects");
+  const [storageOpen, setStorageOpen] = useState(() => new URLSearchParams(window.location.search).get("view") === "storage");
   const [scopeReq, setScopeReq] = useState<ScopeReq | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -251,7 +253,7 @@ export default function CalendarApp() {
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (el.closest("input, textarea, select, [contenteditable]") || editor || settingsOpen || scopeReq || checklistYear !== null || projectsOpen) return;
+      if (el.closest("input, textarea, select, [contenteditable]") || editor || settingsOpen || scopeReq || checklistYear !== null || projectsOpen || storageOpen) return;
       if (e.ctrlKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         searchRef.current?.focus();
@@ -407,11 +409,20 @@ export default function CalendarApp() {
           />
         )}
       </AnimatePresence>
-      <AnimatePresence>{settingsOpen && <SettingsPanel settings={settings} onClose={() => setSettingsOpen(false)} />}</AnimatePresence>
+      <AnimatePresence>{settingsOpen && <SettingsPanel
+            settings={settings}
+            onClose={() => setSettingsOpen(false)}
+            onOpenStorage={() => {
+              setSettingsOpen(false);
+              setProjectsOpen(false);
+              setStorageOpen(true);
+            }}
+          />}</AnimatePresence>
       <AnimatePresence>
         {checklistYear !== null && <ChecklistPanel year={checklistYear} onYear={setChecklistYear} onClose={() => setChecklistYear(null)} />}
       </AnimatePresence>
       <AnimatePresence>{projectsOpen && <ProjectsView onClose={() => setProjectsOpen(false)} onError={setToast} />}</AnimatePresence>
+      <AnimatePresence>{storageOpen && <StorageView onClose={() => setStorageOpen(false)} onError={setToast} />}</AnimatePresence>
       <AnimatePresence>
         {scopeReq && (
           <ScopeDialog
