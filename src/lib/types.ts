@@ -143,6 +143,8 @@ export interface Project {
 /** The Projects view: Elise's own list in the middle, the projects around her. */
 export interface ProjectsBoard {
   elise: ProjectTask[];
+  /** The "Normal Checklist" above Elise: everyday to-dos. */
+  normal: ProjectTask[];
   projects: Project[];
 }
 

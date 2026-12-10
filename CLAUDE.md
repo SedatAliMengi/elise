@@ -15,7 +15,7 @@ Tauri 2 (Rust) + React/TS/Vite. Single user ("Enigma"), local only.
     `get_projects` is read only: commands never change the owner's task lists. Summary lines are built from real changes;
     for a briefing they are the agenda from `briefing.rs` (events, clashes, free time, computed locally).
   - `overlay.rs` overlay window modes Hidden / Compact (hover eye) / Expanded; geometry in physical px.
-  - `projects.rs` Projects view rules (project cards + task lists, Elise's own list = list id `elise`, tags `for_now` / `done`); UI in `src/projects/` (`ProjectsView`, `TaskList`, `Starfield`: canvas stars, no blur)
+  - `projects.rs` Projects view rules (project cards + task lists, Elise's own list = list id `elise`, the Normal Checklist above her = list id `normal`, tags `for_now` / `done`); UI in `src/projects/` (`ProjectsView`, `TaskList`, `Starfield`: canvas stars, no blur)
   - Performance without the GPU: never animate inside a large filtered SVG; split moving parts into their own
     layers and animate only transform/opacity on the layer (see `SummonCircle.tsx`, and `Eye.tsx`: base / iris
     layers clipped by the eyelid via `clip-path: url(#…)` / top). Measure with a trace.

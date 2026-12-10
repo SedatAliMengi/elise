@@ -644,3 +644,30 @@
     animation: none;
   }
 }
+
+/* ---------------- the Normal Checklist, above Elise ---------------- */
+.pcard-anchor.center .pcard {
+  left: 0;
+  translate: -50% 0;
+}
+/* its wire comes up from her eye into the bottom of the head */
+.pcard-anchor.center .pcard__node {
+  top: 56px;
+  left: 50%;
+  margin-left: -4.5px;
+}
+/* open, the wire is hidden, so its plug would only sit on the progress line */
+.pnormal.open .pcard__node {
+  display: none;
+}
+.pnormal .pcard__name {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+.pnormal .pcard__name small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-faint);
+  letter-spacing: 0.02em;
+}

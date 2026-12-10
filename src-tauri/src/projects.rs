@@ -1,6 +1,7 @@
 //! Projects: Elise in the middle, every project a card around her, each with a
 //! task list the owner fully controls (add, tick, rename, remove, reorder).
-//! Elise has a list of her own too, stored under the list id [`ELISE_LIST`].
+//! Elise has a list of her own too, stored under the list id [`ELISE_LIST`], and
+//! above her sits the owner's everyday to-do list, [`NORMAL_LIST`] ("Normal Checklist").
 
 use serde::Serialize;
 
@@ -8,6 +9,8 @@ use crate::db::Db;
 
 /// The id of Elise's own list (not a project).
 pub const ELISE_LIST: &str = "elise";
+/// The id of the "Normal Checklist" above Elise (everyday to-dos, not a project).
+pub const NORMAL_LIST: &str = "normal";
 pub const MAX_PROJECTS: usize = 14;
 const MAX_NAME: usize = 40;
 const MAX_TEXT: usize = 300;
@@ -42,6 +45,7 @@ pub struct Project {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectsBoard {
     pub elise: Vec<ProjectTask>,
+    pub normal: Vec<ProjectTask>,
     pub projects: Vec<Project>,
 }
 
@@ -58,7 +62,7 @@ fn is_color(c: &str) -> bool {
 }
 
 fn check_list(db: &Db, list: &str) -> Result<(), String> {
-    if list == ELISE_LIST || db.project_exists(list)? {
+    if list == ELISE_LIST || list == NORMAL_LIST || db.project_exists(list)? {
         Ok(())
     } else {
         Err("That project no longer exists.".into())
@@ -66,7 +70,7 @@ fn check_list(db: &Db, list: &str) -> Result<(), String> {
 }
 
 pub fn board(db: &Db) -> Result<ProjectsBoard, String> {
-    Ok(ProjectsBoard { elise: db.project_tasks(ELISE_LIST)?, projects: db.projects()? })
+    Ok(ProjectsBoard { elise: db.project_tasks(ELISE_LIST)?, normal: db.project_tasks(NORMAL_LIST)?, projects: db.projects()? })
 }
 
 pub fn add_project(db: &Db, name: &str) -> Result<Project, String> {
@@ -142,6 +146,9 @@ pub fn planner_text(db: &Db, name: Option<&str>) -> Result<String, String> {
     if hit("elise") {
         list("Elise's own list".into(), &db.project_tasks(ELISE_LIST)?);
     }
+    if hit("normal checklist") {
+        list("Normal Checklist (everyday to-dos)".into(), &db.project_tasks(NORMAL_LIST)?);
+    }
     if lines.len() == 1 {
         let names: Vec<String> = db.projects()?.into_iter().map(|p| p.name).collect();
         lines.push(format!("No project matches. Projects: {}.", if names.is_empty() { "none".into() } else { names.join(", ") }));
@@ -172,6 +179,8 @@ mod tests {
         let two = add_task(&db, &a.id, " two ").unwrap();
         add_task(&db, &a.id, "three").unwrap();
         add_task(&db, ELISE_LIST, "mine").unwrap();
+        add_task(&db, NORMAL_LIST, "buy milk").unwrap();
+        assert_eq!(texts(&board(&db).unwrap().normal), ["buy milk"]);
         assert!(add_task(&db, "nope", "x").is_err());
         assert!(add_task(&db, &a.id, "  ").is_err());
 

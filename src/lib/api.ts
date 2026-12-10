@@ -72,7 +72,7 @@ export const api = {
   projectUpdate: (id: string, name: string, color: string) => invoke<void>("project_update", { id, name, color }),
   projectSetStatus: (id: string, status: ProjectStatus | null) => invoke<void>("project_set_status", { id, status }),
   projectRemove: (id: string) => invoke<void>("project_remove", { id }),
-  /** `projectId` is a project's id, or ELISE_LIST for her own list. */
+  /** `projectId` is a project's id, ELISE_LIST for her own list, or NORMAL_LIST for the Normal Checklist. */
   taskAdd: (projectId: string, text: string) => invoke<ProjectTask>("task_add", { projectId, text }),
   taskSetDone: (id: string, done: boolean) => invoke<void>("task_set_done", { id, done }),
   taskSetText: (id: string, text: string) => invoke<void>("task_set_text", { id, text }),
@@ -93,6 +93,7 @@ export const api = {
 
 /** The id of Elise's own task list. */
 export const ELISE_LIST = "elise";
+export const NORMAL_LIST = "normal";
 
 export function on<T>(event: string, cb: (payload: T) => void): () => void {
   let un: UnlistenFn | null = null;

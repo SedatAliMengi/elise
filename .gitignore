@@ -52,3 +52,6 @@ scripts/.edge-profile/
 *.db-shm
 *.db-wal
 voice.log
+
+# local Claude preview settings
+.claude/

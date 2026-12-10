@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Eye from "../components/Eye";
 import { ASPECT } from "../components/eyeArt";
-import { api, ELISE_LIST } from "../lib/api";
+import { api, ELISE_LIST, NORMAL_LIST } from "../lib/api";
 import { tint, useNihil } from "../lib/mode";
 import type { EyeState, Project, ProjectsBoard, ProjectStatus, ProjectTask } from "../lib/types";
 import Starfield from "./Starfield";
@@ -13,7 +13,8 @@ import "./projects.css";
  * Projects: Elise sits in the middle of a slow starfield and every project is
  * a card wired to her. Press a card and its task list drops down under its
  * name, in front of the others; press Elise and her own list drops down under
- * the eye. The lists are entirely the owner's: add, tick, rename, remove,
+ * the eye. Above her sits the Normal Checklist, a wider card for everyday
+ * to-dos. The lists are entirely the owner's: add, tick, rename, remove,
  * reorder.
  */
 
@@ -22,6 +23,10 @@ const MOVE = { duration: 0.5, ease: EASE };
 const CARD_W = 200;
 const OPEN_W = 340;
 const HEAD_H = 56;
+/** The Normal Checklist is wider than a project card, closed and open. */
+const NORMAL_W = 300;
+const NORMAL_OPEN_W = 480;
+const NORMAL_COLOR = "#e2d4ff";
 const MAX_PROJECTS = 14;
 export const PROJECT_COLORS = ["#b44cff", "#ff4f6d", "#22b8cf", "#f2a93b", "#4cd6a0", "#5b6cff", "#ff4f8b", "#c9c6d8"];
 
@@ -50,7 +55,7 @@ export default function ProjectsView({ onClose, onError }: Props) {
   const nihil = useNihil();
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [board, setBoard] = useState<ProjectsBoard | null>(null);
-  /** The open list: a project id, ELISE_LIST, or nothing. */
+  /** The open list: a project id, ELISE_LIST, NORMAL_LIST, or nothing. */
   const [open, setOpen] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -114,7 +119,9 @@ export default function ProjectsView({ onClose, onError }: Props) {
         b &&
         (listId === ELISE_LIST
           ? { ...b, elise: fn(b.elise) }
-          : { ...b, projects: b.projects.map((p) => (p.id === listId ? { ...p, tasks: fn(p.tasks) } : p)) }),
+          : listId === NORMAL_LIST
+            ? { ...b, normal: fn(b.normal) }
+            : { ...b, projects: b.projects.map((p) => (p.id === listId ? { ...p, tasks: fn(p.tasks) } : p)) }),
     );
   }, []);
 
@@ -185,6 +192,16 @@ export default function ProjectsView({ onClose, onError }: Props) {
   const eye = { x: w / 2, y: eliseOpen ? Math.max(eyeH / 2 + 70, h * 0.19) : restY };
   const listMax = clamp(h - 390, 110, 300);
   const eliseListMax = clamp(h - (eye.y + eyeH / 2 + 62) - 150, 100, 320);
+  // The Normal Checklist sits above her; open, it moves to the top and its list drops down over the middle.
+  const normalOpen = open === NORMAL_LIST;
+  const normal = { x: w / 2, y: normalOpen ? HEAD_H / 2 + 26 : Math.max(HEAD_H / 2 + 26, restY - eyeH / 2 - 78) };
+  const normalListMax = clamp(h - (normal.y + HEAD_H / 2) - 150, 140, 420);
+  const normalWire = (() => {
+    const r = (v: number) => Math.round(v * 10) / 10;
+    const sy = eye.y - eyeH * 0.42;
+    const ty = normal.y + HEAD_H / 2;
+    return `M ${r(eye.x)} ${r(sy)} C ${r(eye.x)} ${r(sy - (sy - ty) * 0.5)}, ${r(normal.x)} ${r(ty + (sy - ty) * 0.5)}, ${r(normal.x)} ${r(ty)}`;
+  })();
 
   const slots = useMemo<Slot[]>(() => {
     const projects = board?.projects ?? [];
@@ -223,7 +240,7 @@ export default function ProjectsView({ onClose, onError }: Props) {
   }, [board?.projects, w, h, open, eye.x, eye.y, eyeW, restY, listMax]);
 
   const delay = (i: number) => (entered ? 0 : 0.35 + i * 0.07);
-  const openTasks = board ? board.elise.filter((t) => !t.done).length + board.projects.reduce((n, p) => n + p.tasks.filter((t) => !t.done).length, 0) : 0;
+  const openTasks = board ? board.elise.filter((t) => !t.done).length + board.normal.filter((t) => !t.done).length + board.projects.reduce((n, p) => n + p.tasks.filter((t) => !t.done).length, 0) : 0;
   const eliseDone = board?.elise.filter((t) => t.done).length ?? 0;
 
   return (
@@ -285,6 +302,17 @@ export default function ProjectsView({ onClose, onError }: Props) {
         {w > 0 && board && (
           <>
             <svg className="projects__links" width={w} height={h} aria-hidden>
+              {/* the Normal Checklist's wire, straight up from her eye */}
+              <g style={{ color: tint(NORMAL_COLOR) }}>
+                <motion.path
+                  fill="none"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  initial={{ d: normalWire, opacity: 0 }}
+                  animate={{ d: normalWire, opacity: eliseOpen || normalOpen ? 0 : open ? 0.12 : hover === NORMAL_LIST ? 0.95 : 0.34, strokeWidth: hover === NORMAL_LIST ? 1.7 : 1 }}
+                  transition={{ ...MOVE, delay: delay(0) }}
+                />
+              </g>
               {slots.map((s, i) => {
                 const active = open === s.project.id || hover === s.project.id;
                 return (
@@ -342,6 +370,21 @@ export default function ProjectsView({ onClose, onError }: Props) {
               </AnimatePresence>
             </motion.div>
 
+            {/* the Normal Checklist, above her */}
+            <NormalCard
+              pos={normal}
+              from={eye}
+              tasks={board.normal}
+              isOpen={normalOpen}
+              hidden={eliseOpen}
+              dim={open !== null && !normalOpen}
+              delay={delay(0)}
+              listMax={normalListMax}
+              actions={actionsFor(NORMAL_LIST)}
+              onToggle={() => setOpen(normalOpen ? null : NORMAL_LIST)}
+              onHover={(on) => setHover(on ? NORMAL_LIST : (cur) => (cur === NORMAL_LIST ? null : cur))}
+            />
+
             {/* the projects around her */}
             <AnimatePresence>
               {slots.map((s, i) => (
@@ -372,7 +415,73 @@ export default function ProjectsView({ onClose, onError }: Props) {
         )}
       </div>
 
-      <div className="projects__hint">{open ? "Esc closes the list" : "Press a project, or Elise, to open its list"}</div>
+      <div className="projects__hint">{open ? "Esc closes the list" : "Press a project, the Normal Checklist, or Elise, to open its list"}</div>
+    </motion.div>
+  );
+}
+
+interface NormalProps {
+  pos: { x: number; y: number };
+  from: { x: number; y: number };
+  tasks: ProjectTask[];
+  isOpen: boolean;
+  /** While Elise's own list is open she moves up into this card's place. */
+  hidden: boolean;
+  dim: boolean;
+  delay: number;
+  listMax: number;
+  actions: TaskActions;
+  onToggle: () => void;
+  onHover: (on: boolean) => void;
+}
+
+/** The Normal Checklist: everyday to-dos, a wide card above Elise. Not a project: no colour, rename, tags or delete. */
+function NormalCard({ pos, from, tasks, isOpen, hidden, dim, delay, listMax, actions, onToggle, onHover }: NormalProps) {
+  const done = tasks.filter((t) => t.done).length;
+  const total = tasks.length;
+  return (
+    <motion.div
+      className={`pcard-anchor center pnormal ${isOpen ? "open" : ""}`}
+      style={{ zIndex: isOpen ? 30 : 11, pointerEvents: hidden ? "none" : undefined, ["--accent" as string]: tint(NORMAL_COLOR) }}
+      initial={{ x: from.x, y: from.y, opacity: 0, scale: 0.5 }}
+      animate={{ x: pos.x, y: pos.y, opacity: hidden ? 0 : dim ? 0.3 : 1, scale: 1 }}
+      transition={{ ...MOVE, delay }}
+    >
+      <motion.div
+        className="pcard"
+        initial={false}
+        animate={{ width: isOpen ? NORMAL_OPEN_W : NORMAL_W }}
+        transition={MOVE}
+        onMouseEnter={() => onHover(true)}
+        onMouseLeave={() => onHover(false)}
+      >
+        <span className="pcard__node" />
+        <div className="pcard__head" onClick={onToggle} role="button" title={isOpen ? "Close" : "Open the Normal Checklist"}>
+          <span className="pcard__name">
+            Normal Checklist
+            <small>everyday to-dos</small>
+          </span>
+          <span className="pcard__count">{total === 0 ? "—" : `${done}/${total}`}</span>
+          <span className="pcard__bar">
+            <motion.i initial={false} animate={{ width: total ? `${(done / total) * 100}%` : "0%" }} transition={MOVE} />
+          </span>
+        </div>
+        <AnimatePresence initial={false}>
+          {isOpen && (
+            <motion.div
+              className="pcard__body"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0, transition: { duration: 0.28, ease: EASE } }}
+              transition={MOVE}
+            >
+              <div className="pcard__inner">
+                <TaskList tasks={tasks} actions={actions} maxHeight={listMax} placeholder="Add something to do…" autoFocus />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </motion.div>
     </motion.div>
   );
 }

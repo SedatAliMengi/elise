@@ -67,10 +67,11 @@
   let BOARD;
   try { BOARD = JSON.parse(localStorage.getItem("elise-preview-board")) || seedBoard(); } catch { BOARD = seedBoard(); }
   if (params.get("reset")) BOARD = seedBoard();
+  if (!BOARD.normal) BOARD.normal = [["n1", "Buy groceries", false], ["n2", "Call the bank", true], ["n3", "Clean the desk", false]].map(([id, text, done]) => ({ id, projectId: "normal", text, done }));
   const saveBoard = () => { try { localStorage.setItem("elise-preview-board", JSON.stringify(BOARD)); } catch {} };
-  const listOf = (id) => (id === "elise" ? BOARD.elise : BOARD.projects.find((p) => p.id === id).tasks);
-  const setList = (id, tasks) => { if (id === "elise") BOARD.elise = tasks; else BOARD.projects.find((p) => p.id === id).tasks = tasks; };
-  const allLists = () => ["elise", ...BOARD.projects.map((p) => p.id)];
+  const listOf = (id) => (id === "elise" ? BOARD.elise : id === "normal" ? (BOARD.normal ||= []) : BOARD.projects.find((p) => p.id === id).tasks);
+  const setList = (id, tasks) => { if (id === "elise") BOARD.elise = tasks; else if (id === "normal") BOARD.normal = tasks; else BOARD.projects.find((p) => p.id === id).tasks = tasks; };
+  const allLists = () => ["elise", "normal", ...BOARD.projects.map((p) => p.id)];
   const findTask = (id) => { for (const l of allLists()) { const t = listOf(l).find((t) => t.id === id); if (t) return [l, t]; } return [null, null]; };
   const PCOLORS = ["#b44cff", "#ff4f6d", "#22b8cf", "#f2a93b", "#4cd6a0", "#5b6cff", "#ff4f8b", "#c9c6d8"];
   window.__calls = [];
