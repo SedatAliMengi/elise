@@ -19,6 +19,10 @@ Tauri 2 (Rust) + React/TS/Vite. Single user ("Enigma"), local only.
   - Performance without the GPU: never animate inside a large filtered SVG; split moving parts into their own
     layers and animate only transform/opacity on the layer (see `SummonCircle.tsx`, and `Eye.tsx`: base / iris
     layers clipped by the eyelid via `clip-path: url(#…)` / top). Measure with a trace.
+  - `connector.rs` the Claude connector's door: a hand-written HTTP server on 127.0.0.1 (random port + key in
+    `%USERPROFILE%\.elise\connector.json`), `call()` runs the tools; the MCP program is `connector/elise-mcp.mjs` (Node, no
+    packages; tests `node connector/test-mcp.mjs`). **Rules: task lists are read only through it; no file, settings or
+    API-key access; every input that feeds date maths is range-checked (`llm::sane_input`) because release builds abort on panic.**
   - `storage.rs` File sizes (Settings → Custom functions): read-only scan of the drives, games found via launchers.
     **Owner's rule (2026-11-26): Elise must never delete, move or uninstall anything.** Only "Show in folder".
   - `ics.rs` calendar file import/export (Settings, folded at the bottom on purpose; one-time copy, not a sync).

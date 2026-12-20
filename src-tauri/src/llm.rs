@@ -241,7 +241,7 @@ fn tools() -> Value {
 
 // ---------- helpers ----------
 
-fn parse_dt(v: &Value) -> Option<NaiveDateTime> {
+pub(crate) fn parse_dt(v: &Value) -> Option<NaiveDateTime> {
     let s = v.as_str()?.trim();
     NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S")
         .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M"))
@@ -251,7 +251,7 @@ fn parse_dt(v: &Value) -> Option<NaiveDateTime> {
         .or_else(|| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok().map(|d| d.and_hms_opt(0, 0, 0).unwrap()))
 }
 
-fn parse_date(v: &Value) -> Option<NaiveDate> {
+pub(crate) fn parse_date(v: &Value) -> Option<NaiveDate> {
     parse_dt(v).map(|d| d.date())
 }
 
@@ -391,7 +391,7 @@ pub fn summarize(c: &Change) -> String {
 
 // ---------- tool execution ----------
 
-enum ToolOutcome {
+pub(crate) enum ToolOutcome {
     Result(String),
     Clarify(String),
 }
@@ -419,7 +419,54 @@ impl<'a> Ctx<'a> {
     }
 }
 
-fn exec_tool(
+/// Dates and numbers far out of range overflow chrono's arithmetic, and a panic
+/// ends the whole app in release builds (`panic = "abort"`). Refuse them before
+/// any tool runs, for Elise's own engine and for the connector alike.
+pub(crate) fn sane_input(input: &Value) -> Result<(), String> {
+    const YEARS: std::ops::RangeInclusive<i32> = 1970..=2200;
+    let far = |k: &str| format!("{k} is outside the years 1970 to 2200.");
+    for k in ["start", "end", "occurrence_start"] {
+        if input.get(k).and_then(parse_dt).is_some_and(|d| !YEARS.contains(&d.year())) {
+            return Err(far(k));
+        }
+    }
+    for k in ["from", "to", "date"] {
+        if input.get(k).and_then(parse_date).is_some_and(|d| !YEARS.contains(&d.year())) {
+            return Err(far(k));
+        }
+    }
+    if let Some(r) = input.get("recurrence").filter(|v| v.is_object()) {
+        if r.get("until").and_then(parse_date).is_some_and(|d| !YEARS.contains(&d.year())) {
+            return Err(far("recurrence.until"));
+        }
+        for (k, max) in [("interval", 1000), ("count", 10_000)] {
+            if r.get(k).and_then(Value::as_i64).is_some_and(|n| !(1..=max).contains(&n)) {
+                return Err(format!("recurrence.{k} must be between 1 and {max}."));
+            }
+        }
+    }
+    if let Some(list) = input.get("reminders").and_then(Value::as_array) {
+        if list.len() > 20 {
+            return Err("At most 20 reminders per event.".into());
+        }
+        for r in list {
+            // Up to two years before, whichever unit is used.
+            for (k, max) in [("days_before", 730), ("hours_before", 17_520), ("minutes_before", 1_051_200)] {
+                if let Some(v) = r.get(k).filter(|v| !v.is_null()) {
+                    if !v.as_i64().is_some_and(|n| (0..=max).contains(&n)) {
+                        return Err(format!("reminders: {k} must be between 0 and {max}."));
+                    }
+                }
+            }
+            if r.get("at").and_then(parse_dt).is_some_and(|d| !YEARS.contains(&d.year())) {
+                return Err(far("reminders: at"));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn exec_tool(
     db: &mut crate::db::Db,
     default_time: &str,
     default_len: i64,
@@ -429,6 +476,7 @@ fn exec_tool(
     changes: &mut Vec<Change>,
 ) -> Result<ToolOutcome, String> {
     let db = &mut *db;
+    sane_input(input)?;
     let str_field = |k: &str| input.get(k).and_then(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
 
     match name {
@@ -559,12 +607,16 @@ fn exec_tool(
 }
 
 fn context_block(ctx: &Ctx) -> Result<String, String> {
-    let (default_time, default_len) = (&ctx.default_time, ctx.default_len);
-    let n = ctx.now;
-    let db = ctx.db.lock().unwrap();
+    context_text(&ctx.db.lock().unwrap(), &ctx.default_time, ctx.default_len, ctx.now)
+}
+
+/// The context every command starts from: now, the next 15 days with their
+/// weekdays, and the events from 3 days ago to 45 days ahead with their ids.
+/// Also what the connector's `context` tool returns.
+pub(crate) fn context_text(db: &crate::db::Db, default_time: &str, default_len: i64, n: NaiveDateTime) -> Result<String, String> {
     let from = (n.date() - Duration::days(3)).and_hms_opt(0, 0, 0).unwrap();
     let to = (n.date() + Duration::days(45)).and_hms_opt(0, 0, 0).unwrap();
-    let mut occ = events::list_occurrences(&db, from, to)?;
+    let mut occ = events::list_occurrences(db, from, to)?;
     occ.sort_by_key(|o| o.start);
     let lines: Vec<String> = occ.iter().take(80).map(|o| occ_line(&o.event, o.start)).collect();
     let days: Vec<String> = (0..15)
@@ -587,6 +639,28 @@ Events from 3 days ago to 45 days ahead:\n{}",
         days.join(", "),
         if lines.is_empty() { "(none)".into() } else { lines.join("\n") }
     ))
+}
+
+/// The find_free_time tool: free gaps per day (defaults: today, 08:00-22:00, the default event length).
+pub(crate) fn free_time_text(db: &crate::db::Db, default_len: i64, now: NaiveDateTime, input: &Value) -> Result<String, String> {
+    let t = |k: &str, d: &str| {
+        input
+            .get(k)
+            .and_then(Value::as_str)
+            .and_then(crate::recur::parse_hhmm)
+            .unwrap_or_else(|| crate::recur::parse_hhmm(d).unwrap())
+    };
+    let from = input.get("from").and_then(parse_date).unwrap_or(now.date());
+    let to = input.get("to").and_then(parse_date).unwrap_or(from);
+    let minutes = input.get("minutes").and_then(Value::as_i64).filter(|m| *m > 0).unwrap_or(default_len);
+    crate::briefing::free_slots(db, from, to, t("earliest", "08:00"), t("latest", "22:00"), minutes, now)
+}
+
+/// The get_briefing tool: one day, or the 7 days from `date` (default today).
+pub(crate) fn briefing_for(db: &crate::db::Db, now: NaiveDateTime, input: &Value) -> Result<crate::briefing::Briefing, String> {
+    let period = input.get("period").and_then(Value::as_str).unwrap_or("day");
+    let date = input.get("date").and_then(parse_date).unwrap_or(now.date());
+    crate::briefing::build(db, period, date, now)
 }
 
 // ---------- API ----------
@@ -718,20 +792,7 @@ pub async fn run_core(ctx: &Ctx<'_>, key: &str, session: &mut Session, text: &st
             let name = block.get("name").and_then(Value::as_str).unwrap_or_default();
             let input = block.get("input").cloned().unwrap_or(json!({}));
             if name == "find_free_time" {
-                let t = |k: &str, d: &str| {
-                    input
-                        .get(k)
-                        .and_then(Value::as_str)
-                        .and_then(crate::recur::parse_hhmm)
-                        .unwrap_or_else(|| crate::recur::parse_hhmm(d).unwrap())
-                };
-                let from = input.get("from").and_then(parse_date).unwrap_or(ctx.now.date());
-                let to = input.get("to").and_then(parse_date).unwrap_or(from);
-                let minutes = input.get("minutes").and_then(Value::as_i64).filter(|m| *m > 0).unwrap_or(ctx.default_len);
-                let found = {
-                    let db = ctx.db.lock().unwrap();
-                    crate::briefing::free_slots(&db, from, to, t("earliest", "08:00"), t("latest", "22:00"), minutes, ctx.now)
-                };
+                let found = free_time_text(&ctx.db.lock().unwrap(), ctx.default_len, ctx.now, &input);
                 results.push(match found {
                     Ok(text) => json!({"type": "tool_result", "tool_use_id": id, "content": text}),
                     Err(e) => json!({"type": "tool_result", "tool_use_id": id, "content": e, "is_error": true}),
@@ -739,12 +800,7 @@ pub async fn run_core(ctx: &Ctx<'_>, key: &str, session: &mut Session, text: &st
                 continue;
             }
             if name == "get_briefing" {
-                let period = input.get("period").and_then(Value::as_str).unwrap_or("day");
-                let date = input.get("date").and_then(parse_date).unwrap_or(ctx.now.date());
-                let built = {
-                    let db = ctx.db.lock().unwrap();
-                    crate::briefing::build(&db, period, date, ctx.now)
-                };
+                let built = briefing_for(&ctx.db.lock().unwrap(), ctx.now, &input);
                 match built {
                     Ok(b) => {
                         session.briefing = b.agenda;

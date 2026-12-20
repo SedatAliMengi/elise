@@ -358,7 +358,9 @@ impl Db {
     pub fn last_undoable_command(&self) -> DbResult<Option<(String, String)>> {
         self.conn
             .query_row(
-                "SELECT id, text FROM command_history WHERE undone = 0 ORDER BY created_at DESC LIMIT 1",
+                // created_at has whole seconds; rowid breaks ties, so several
+                // changes within one second (the connector) undo in the right order.
+                "SELECT id, text FROM command_history WHERE undone = 0 ORDER BY created_at DESC, rowid DESC LIMIT 1",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )

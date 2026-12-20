@@ -1,5 +1,6 @@
 mod briefing;
 mod checklist;
+mod connector;
 mod db;
 mod events;
 mod ics;
@@ -635,6 +636,31 @@ pub fn run() {
 
             let tx = scheduler::start(handle.clone());
             *app.state::<AppState>().sched.lock().unwrap() = Some(tx);
+
+            // The connector's door (Claude -> the running Elise). Elise works without it.
+            let door = handle.clone();
+            let started = connector::serve(
+                move |tool, input| {
+                    let state = door.state::<AppState>();
+                    let cfg = {
+                        let s = state.settings.lock().unwrap();
+                        connector::Cfg {
+                            default_reminder_time: s.default_reminder_time.clone(),
+                            default_event_minutes: s.default_event_minutes,
+                            now: db::now(),
+                        }
+                    };
+                    let reply = connector::call(&mut state.db.lock().unwrap(), &cfg, tool, input);
+                    if reply.changed {
+                        notify_changed(&door);
+                    }
+                    reply
+                },
+                connector::discovery_path(),
+            );
+            if let Err(e) = started {
+                eprintln!("connector: {e}");
+            }
 
             if settings.hover_mode {
                 overlay::set_mode(&handle, Mode::Compact);

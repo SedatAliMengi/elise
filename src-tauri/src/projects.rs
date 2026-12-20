@@ -156,6 +156,59 @@ pub fn planner_text(db: &Db, name: Option<&str>) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
+/// The task lists as text for the connector (read only, like [`planner_text`]):
+/// per list the open tasks and the done ones, each marked, with counts.
+/// `name` narrows it the same way as in [`planner_text`].
+pub fn checklist_text(db: &Db, name: Option<&str>) -> Result<String, String> {
+    let q = name.map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty());
+    let hit = |n: &str| q.as_ref().map_or(true, |q| {
+        let n = n.to_lowercase();
+        n.contains(q.as_str()) || q.contains(n.as_str())
+    });
+    let mut lines = vec!["Task lists (read only), each in the owner's order. [ ] is open, [x] is done.".to_string()];
+    let mut found = false;
+    let mut list = |label: String, tasks: &[ProjectTask]| {
+        found = true;
+        let open: Vec<&ProjectTask> = tasks.iter().filter(|t| !t.done).collect();
+        let done: Vec<&ProjectTask> = tasks.iter().filter(|t| t.done).collect();
+        lines.push(format!("{label}: {} open, {} done", open.len(), done.len()));
+        if !open.is_empty() {
+            lines.push("  Open:".into());
+            lines.extend(open.iter().enumerate().map(|(i, t)| format!("  {}. [ ] {}", i + 1, t.text)));
+        }
+        if !done.is_empty() {
+            lines.push("  Done:".into());
+            lines.extend(done.iter().map(|t| format!("  - [x] {}", t.text)));
+        }
+        if tasks.is_empty() {
+            lines.push("  (empty)".into());
+        }
+    };
+    let projects = db.projects()?;
+    for p in projects.iter().filter(|p| hit(&p.name)) {
+        let tag = match p.status.as_deref() {
+            Some(FOR_NOW) => "finished for now",
+            Some(DONE) => "fully finished",
+            _ => "active",
+        };
+        list(format!("Project \"{}\" ({tag})", p.name), &p.tasks);
+    }
+    if hit("elise") {
+        list("Elise's own list".into(), &db.project_tasks(ELISE_LIST)?);
+    }
+    if hit("normal checklist") {
+        list("Normal Checklist (everyday to-dos)".into(), &db.project_tasks(NORMAL_LIST)?);
+    }
+    if !found {
+        let names: Vec<String> = projects.into_iter().map(|p| p.name).collect();
+        lines.push(format!(
+            "No list matches. Projects: {}. Other lists: Elise, Normal Checklist.",
+            if names.is_empty() { "none".into() } else { names.join(", ") }
+        ));
+    }
+    Ok(lines.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
