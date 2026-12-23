@@ -1,10 +1,12 @@
-import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, useMotionValue } from "motion/react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import Eye from "../components/Eye";
 import { ASPECT } from "../components/eyeArt";
 import { api, ELISE_LIST, NORMAL_LIST } from "../lib/api";
 import { tint, useNihil } from "../lib/mode";
-import type { EyeState, Project, ProjectsBoard, ProjectStatus, ProjectTask } from "../lib/types";
+import type { EyeState, Project, ProjectGroup, ProjectsBoard, ProjectStatus, ProjectTask } from "../lib/types";
+import { columnAt, columnsOf, dissolve, drop, GROUP_HEAD, layoutOf, sameTarget, targetAt, withColumns, type Box, type Dragged, type Target } from "./arrange";
+import GroupFrame from "./GroupFrame";
 import Starfield from "./Starfield";
 import TaskList, { type TaskActions } from "./TaskList";
 import "./projects.css";
@@ -16,18 +18,21 @@ import "./projects.css";
  * the eye. Above her sits the Normal Checklist, a wider card for everyday
  * to-dos. The lists are entirely the owner's: add, tick, rename, remove,
  * reorder.
+ *
+ * Cards stand in columns beside her. Drag one to move it; drop it on another
+ * and the two become a group. Where things stand is worked out in arrange.ts.
  */
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 const MOVE = { duration: 0.5, ease: EASE };
-const CARD_W = 200;
-const OPEN_W = 340;
-const HEAD_H = 56;
+const OPEN_W = 380;
+const HEAD_H = 50;
 /** The Normal Checklist is wider than a project card, closed and open. */
-const NORMAL_W = 300;
+const NORMAL_W = 250;
 const NORMAL_OPEN_W = 480;
 const NORMAL_COLOR = "#e2d4ff";
-const MAX_PROJECTS = 14;
+const MAX_PROJECTS = 24;
+const MAX_GROUPS = 8;
 export const PROJECT_COLORS = ["#b44cff", "#ff4f6d", "#22b8cf", "#f2a93b", "#4cd6a0", "#5b6cff", "#ff4f8b", "#c9c6d8"];
 
 const STATUS: Record<ProjectStatus, string> = { for_now: "Finished for now", done: "Fully finished" };
@@ -39,16 +44,17 @@ interface Props {
   onError: (msg: string) => void;
 }
 
-interface Slot {
-  project: Project;
-  right: boolean;
-  x: number;
-  y: number;
-  /** The wire from Elise's eye to the card. */
+/** A wire from Elise's eye to a project or a group. */
+interface Wire {
+  id: string;
+  color: string;
   d: string;
   /** The same wire collapsed into the eye: where cards fly out from. */
   d0: string;
 }
+
+/** About how tall a list is: long tasks wrap in an open card. */
+const listHeight = (tasks: ProjectTask[]) => (tasks.length === 0 ? 42 : tasks.reduce((n, t) => n + 36 + (Math.ceil(t.text.length / 42) - 1) * 18, 0));
 
 export default function ProjectsView({ onClose, onError }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
@@ -58,7 +64,18 @@ export default function ProjectsView({ onClose, onError }: Props) {
   /** The open list: a project id, ELISE_LIST, NORMAL_LIST, or nothing. */
   const [open, setOpen] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<"project" | "group" | null>(null);
+  /** A group just made, whose name is waiting to be typed. */
+  const [naming, setNaming] = useState<string | null>(null);
+  /** What is being dragged, and what letting go would do. */
+  const [drag, setDrag] = useState<Dragged | null>(null);
+  const [target, setTarget] = useState<Target | null>(null);
+  const [scroll, setScroll] = useState<number[]>([0, 0, 0, 0]);
+  const ghostX = useMotionValue(0);
+  const ghostY = useMotionValue(0);
+  const cancelDrag = useRef<(() => void) | null>(null);
+  /** A drag ends with a click on the card; that one must not open it. */
+  const dragged = useRef(false);
   const [newName, setNewName] = useState("");
   const [eyeState, setEyeState] = useState<EyeState>("appearing");
   /** After the entrance, moves stop being staggered. */
@@ -104,7 +121,8 @@ export default function ProjectsView({ onClose, onError }: Props) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (adding) setAdding(false);
+      if (cancelDrag.current) cancelDrag.current();
+      else if (adding) setAdding(null);
       else if (open) setOpen(null);
       else onClose();
     };
@@ -157,7 +175,12 @@ export default function ProjectsView({ onClose, onError }: Props) {
     const name = newName.trim();
     if (!name) return;
     setNewName("");
-    setAdding(false);
+    setAdding(null);
+    if (adding === "group") {
+      const color = PROJECT_COLORS[(board?.groups.length ?? 0) % PROJECT_COLORS.length];
+      run(api.projectGroupAdd(name, color).then((g) => setBoard((b) => b && { ...b, groups: [...b.groups, g] })));
+      return;
+    }
     run(
       api.projectAdd(name).then((p) => {
         setBoard((b) => b && { ...b, projects: [...b.projects, p] });
@@ -183,18 +206,59 @@ export default function ProjectsView({ onClose, onError }: Props) {
     run(api.projectRemove(p.id));
   };
 
+  // ----- groups -----
+  const updateGroup = (g: ProjectGroup, patch: Partial<Pick<ProjectGroup, "name" | "color" | "folded">>) => {
+    const next = { ...g, ...patch };
+    if (patch.folded && board?.projects.some((p) => p.id === open && p.groupId === g.id)) setOpen(null);
+    setBoard((b) => b && { ...b, groups: b.groups.map((x) => (x.id === g.id ? next : x)) });
+    run(api.projectGroupUpdate(g.id, next.name, next.color, next.folded));
+  };
+
+  /** Take a group apart. Its projects stay, in its place. */
+  const ungroup = (g: ProjectGroup) => {
+    if (!board) return;
+    const cols = dissolve(columnsOf(board), g.id);
+    setBoard(withColumns({ ...board, groups: board.groups.filter((x) => x.id !== g.id) }, cols));
+    run(api.projectGroupRemove(g.id).then(() => api.projectsArrange(cols)));
+  };
+
+  const letGo = (what: Dragged, to: Target) => {
+    if (!board) return;
+    const cols = columnsOf(board);
+    if (to.kind !== "merge") {
+      const next = drop(cols, what, to);
+      setBoard(withColumns(board, next));
+      run(api.projectsArrange(next));
+      return;
+    }
+    if (board.groups.length >= MAX_GROUPS) {
+      onError(`At most ${MAX_GROUPS} groups.`);
+      return;
+    }
+    const color = board.projects.find((p) => p.id === to.project)?.color ?? PROJECT_COLORS[0];
+    run(
+      api.projectGroupAdd("New group", color).then((g) => {
+        const next = drop(cols, what, to, g.id);
+        setBoard((b) => b && withColumns({ ...b, groups: [...b.groups, g] }, next));
+        setNaming(g.id);
+        return api.projectsArrange(next);
+      }),
+    );
+  };
+  const named = useCallback(() => setNaming(null), []);
+
   // ----- layout -----
   const { w, h } = size;
   const eliseOpen = open === ELISE_LIST;
-  const eyeW = clamp(w * 0.15, 130, 190);
+  const eyeW = clamp(w * 0.1, 96, 132);
   const eyeH = eyeW * ASPECT;
   const restY = h / 2 - 6;
   const eye = { x: w / 2, y: eliseOpen ? Math.max(eyeH / 2 + 70, h * 0.19) : restY };
-  const listMax = clamp(h - 390, 110, 300);
+  const listMax = clamp(h - 262, 120, 460);
   const eliseListMax = clamp(h - (eye.y + eyeH / 2 + 62) - 150, 100, 320);
   // The Normal Checklist sits above her; open, it moves to the top and its list drops down over the middle.
   const normalOpen = open === NORMAL_LIST;
-  const normal = { x: w / 2, y: normalOpen ? HEAD_H / 2 + 26 : Math.max(HEAD_H / 2 + 26, restY - eyeH / 2 - 78) };
+  const normal = { x: w / 2, y: normalOpen ? HEAD_H / 2 + 26 : Math.max(HEAD_H / 2 + 26, restY - eyeH / 2 - 62) };
   const normalListMax = clamp(h - (normal.y + HEAD_H / 2) - 150, 140, 420);
   const normalWire = (() => {
     const r = (v: number) => Math.round(v * 10) / 10;
@@ -203,43 +267,116 @@ export default function ProjectsView({ onClose, onError }: Props) {
     return `M ${r(eye.x)} ${r(sy)} C ${r(eye.x)} ${r(sy - (sy - ty) * 0.5)}, ${r(normal.x)} ${r(ty + (sy - ty) * 0.5)}, ${r(normal.x)} ${r(ty)}`;
   })();
 
-  const slots = useMemo<Slot[]>(() => {
-    const projects = board?.projects ?? [];
-    const n = projects.length;
-    const rx = Math.max(150, Math.min(w * 0.36, w / 2 - CARD_W - 30));
-    const ry = h * 0.36;
-    return projects.map((project, i) => {
-      // Alternate sides, then fan each side out along an arc around her.
-      const right = i % 2 === 0;
-      const k = right ? Math.ceil(n / 2) : Math.floor(n / 2);
-      const j = Math.floor(i / 2);
-      const spread = k === 1 ? 0 : Math.min(64, 21 * (k - 1));
-      const a = k === 1 ? 0 : ((-spread + (2 * spread * j) / (k - 1)) * Math.PI) / 180;
-      const side = right ? 1 : -1;
-      let x = w / 2 + side * rx * Math.cos(a);
-      let y = restY + ry * Math.sin(a);
-      if (open === project.id) {
-        // An open card widens and grows downward: keep all of it on screen.
-        x = right ? Math.min(x, w - 18 - OPEN_W) : Math.max(x, 18 + OPEN_W);
-        const panelH = HEAD_H + 190 + Math.min(listMax, Math.max(1, project.tasks.length) * 38);
-        y = Math.max(HEAD_H / 2 + 60, Math.min(y, h - 16 - panelH + HEAD_H / 2));
-      }
-      const sx = eye.x + side * eyeW * 0.47;
-      const sy = eye.y;
-      const dx = x - sx;
-      const r = (v: number) => Math.round(v * 10) / 10;
-      return {
-        project,
-        right,
-        x,
-        y,
-        d: `M ${r(sx)} ${r(sy)} C ${r(sx + dx * 0.5)} ${r(sy)}, ${r(x - dx * 0.5)} ${r(y)}, ${r(x)} ${r(y)}`,
-        d0: `M ${r(sx)} ${r(sy)} C ${r(sx)} ${r(sy)}, ${r(sx)} ${r(sy)}, ${r(sx)} ${r(sy)}`,
-      };
-    });
-  }, [board?.projects, w, h, open, eye.x, eye.y, eyeW, restY, listMax]);
+  const folded = useMemo(() => new Set((board?.groups ?? []).filter((g) => g.folded).map((g) => g.id)), [board?.groups]);
+  const layout = useMemo(
+    () => layoutOf(board ? columnsOf(board) : [[], [], [], []], folded, w, h, restY, NORMAL_W, scroll),
+    [board, folded, w, h, restY, scroll],
+  );
+  const boxOf = useMemo(() => new Map(layout.boxes.map((b) => [b.id, b])), [layout]);
 
-  const delay = (i: number) => (entered ? 0 : 0.35 + i * 0.07);
+  /** Where a card stands; an open one widens and grows downward, and all of it stays on screen. */
+  const placeOf = (b: Box, tasks: ProjectTask[]) => {
+    if (open !== b.id) return { x: b.x, y: b.y, w: b.w };
+    const panelH = layout.head + 196 + Math.min(listMax, listHeight(tasks));
+    return {
+      x: b.right ? Math.min(b.x, w - 18 - OPEN_W) : Math.max(b.x + b.w - OPEN_W, 18),
+      y: Math.max(16, Math.min(b.y, h - 14 - panelH)),
+      w: OPEN_W,
+    };
+  };
+
+  const wires = useMemo<Wire[]>(() => {
+    if (!board) return [];
+    const r = (v: number) => Math.round(v * 10) / 10;
+    return layout.boxes
+      .filter((b) => !b.inGroup)
+      .map((b) => {
+        const side = b.right ? 1 : -1;
+        const x = b.right ? b.x : b.x + b.w;
+        const y = b.y + (b.kind === "group" ? GROUP_HEAD : layout.head) / 2;
+        const sx = eye.x + side * eyeW * 0.47;
+        const sy = eye.y;
+        const dx = x - sx;
+        const it = b.kind === "group" ? board.groups.find((g) => g.id === b.id) : board.projects.find((p) => p.id === b.id);
+        return {
+          id: b.id,
+          color: it?.color ?? NORMAL_COLOR,
+          d: `M ${r(sx)} ${r(sy)} C ${r(sx + dx * 0.5)} ${r(sy)}, ${r(x - dx * 0.5)} ${r(y)}, ${r(x)} ${r(y)}`,
+          d0: `M ${r(sx)} ${r(sy)} C ${r(sx)} ${r(sy)}, ${r(sx)} ${r(sy)}, ${r(sx)} ${r(sy)}`,
+        };
+      });
+  }, [board, layout, eye.x, eye.y, eyeW]);
+  /** The wire that lights up for a project: its own, or its group's. */
+  const wireOf = (id: string | null) => (id && boxOf.get(id)?.inGroup) || id;
+  const lit = [wireOf(open), wireOf(hover)];
+
+  // ----- dragging -----
+  // The pointer handlers outlive a render, so they read what is current from here.
+  const live = useRef({ layout, w, restY, letGo });
+  live.current = { layout, w, restY, letGo };
+
+  const grab = (e: ReactPointerEvent, what: Dragged) => {
+    if (e.button !== 0 || open) return;
+    const start = { x: e.clientX, y: e.clientY };
+    let moving = false;
+    let to: Target | null = null;
+    const move = (ev: PointerEvent) => {
+      if (!moving) {
+        if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 6) return;
+        moving = true;
+        setHover(null);
+        setDrag(what);
+      }
+      const at = boxRef.current!.getBoundingClientRect();
+      const x = ev.clientX - at.left;
+      const y = ev.clientY - at.top;
+      ghostX.set(x);
+      ghostY.set(y);
+      const now = targetAt(live.current.layout, what, x, y, live.current.w, live.current.restY);
+      if (!sameTarget(now, to)) setTarget(now);
+      to = now;
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", end);
+      window.removeEventListener("blur", end);
+      cancelDrag.current = null;
+      if (!moving) return;
+      dragged.current = true;
+      setTimeout(() => (dragged.current = false), 0);
+      setDrag(null);
+      setTarget(null);
+    };
+    const up = () => {
+      const drop = moving ? to : null;
+      end();
+      if (drop) live.current.letGo(what, drop);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", end);
+    window.addEventListener("blur", end);
+    cancelDrag.current = end;
+  };
+  useEffect(() => () => cancelDrag.current?.(), []);
+  const press = (fn: () => void) => () => {
+    if (!dragged.current) fn();
+  };
+
+  /** A column too long for the window scrolls under the wheel. */
+  const wheel = (e: React.WheelEvent) => {
+    if (open) return;
+    const c = columnAt(layout, e.clientX - boxRef.current!.getBoundingClientRect().left);
+    if (c.over <= 0) return;
+    setScroll((s) => s.map((v, i) => (i === c.home ? clamp(Math.min(v, c.over) + e.deltaY, 0, c.over) : v)));
+  };
+
+  const dragName = drag && (drag.kind === "group" ? board?.groups.find((g) => g.id === drag.id) : board?.projects.find((p) => p.id === drag.id));
+  /** Cards of a dragged group are lifted with it. */
+  const lifted = (id: string, inGroup: string | null) => drag !== null && (drag.id === id || drag.id === inGroup);
+
+  const delay = (i: number) => (entered ? 0 : 0.35 + i * 0.05);
   const openTasks = board ? board.elise.filter((t) => !t.done).length + board.normal.filter((t) => !t.done).length + board.projects.reduce((n, p) => n + p.tasks.filter((t) => !t.done).length, 0) : 0;
   const eliseDone = board?.elise.filter((t) => t.done).length ?? 0;
 
@@ -255,7 +392,8 @@ export default function ProjectsView({ onClose, onError }: Props) {
           <h2>Projects</h2>
           {board && (
             <span>
-              {board.projects.length} {board.projects.length === 1 ? "project" : "projects"} · {openTasks} open {openTasks === 1 ? "task" : "tasks"}
+              {board.projects.length} {board.projects.length === 1 ? "project" : "projects"}
+              {board.groups.length > 0 && ` · ${board.groups.length} ${board.groups.length === 1 ? "group" : "groups"}`} · {openTasks} open {openTasks === 1 ? "task" : "tasks"}
             </span>
           )}
         </div>
@@ -266,7 +404,7 @@ export default function ProjectsView({ onClose, onError }: Props) {
                 <input
                   className="input"
                   autoFocus
-                  placeholder="Project name"
+                  placeholder={adding === "group" ? "Group name" : "Project name"}
                   value={newName}
                   maxLength={40}
                   onChange={(e) => setNewName(e.target.value)}
@@ -275,30 +413,35 @@ export default function ProjectsView({ onClose, onError }: Props) {
                 <button className="btn primary" onClick={addProject} disabled={!newName.trim()}>
                   Add
                 </button>
-                <button className="btn ghost icon" onClick={() => setAdding(false)} title="Cancel">
+                <button className="btn ghost icon" onClick={() => setAdding(null)} title="Cancel">
                   ✕
                 </button>
               </motion.div>
             ) : (
-              <motion.button
-                key="btn"
-                className="btn"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.12 }}
-                onClick={() => setAdding(true)}
-                disabled={!board || board.projects.length >= MAX_PROJECTS}
-                title={board && board.projects.length >= MAX_PROJECTS ? `At most ${MAX_PROJECTS} projects` : "Add a project"}
-              >
-                + Project
-              </motion.button>
+              <motion.div key="btn" className="projects__new-form" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}>
+                <button
+                  className="btn ghost"
+                  onClick={() => setAdding("group")}
+                  disabled={!board || board.groups.length >= MAX_GROUPS}
+                  title={board && board.groups.length >= MAX_GROUPS ? `At most ${MAX_GROUPS} groups` : "Add an empty group (or drop one project on another)"}
+                >
+                  + Group
+                </button>
+                <button
+                  className="btn"
+                  onClick={() => setAdding("project")}
+                  disabled={!board || board.projects.length >= MAX_PROJECTS}
+                  title={board && board.projects.length >= MAX_PROJECTS ? `At most ${MAX_PROJECTS} projects` : "Add a project"}
+                >
+                  + Project
+                </button>
+              </motion.div>
             )}
           </AnimatePresence>
         </div>
       </div>
 
-      <div className="projects__space" ref={boxRef} onMouseDown={(e) => e.target === e.currentTarget && setOpen(null)}>
+      <div className={`projects__space ${drag ? "dragging" : ""}`} ref={boxRef} onWheel={wheel} onMouseDown={(e) => e.target === e.currentTarget && setOpen(null)}>
         {w > 0 && board && (
           <>
             <svg className="projects__links" width={w} height={h} aria-hidden>
@@ -313,19 +456,19 @@ export default function ProjectsView({ onClose, onError }: Props) {
                   transition={{ ...MOVE, delay: delay(0) }}
                 />
               </g>
-              {slots.map((s, i) => {
-                const active = open === s.project.id || hover === s.project.id;
+              {wires.map((s, i) => {
+                const active = lit.includes(s.id);
                 return (
-                  <g key={s.project.id} style={{ color: tint(s.project.color) }}>
+                  <g key={s.id} style={{ color: tint(s.color) }}>
                     <motion.path
                       fill="none"
                       stroke="currentColor"
                       strokeLinecap="round"
                       initial={{ d: s.d0, opacity: 0 }}
-                      animate={{ d: s.d, opacity: active ? 0.95 : open ? 0.12 : 0.34, strokeWidth: active ? 1.7 : 1 }}
+                      animate={{ d: s.d, opacity: lifted(s.id, null) ? 0.08 : active ? 0.95 : open ? 0.12 : 0.34, strokeWidth: active ? 1.7 : 1 }}
                       transition={{ ...MOVE, delay: delay(i) }}
                     />
-                    {active && <motion.path className="projects__flow" fill="none" stroke="#fff" strokeLinecap="round" initial={{ d: s.d, opacity: 0 }} animate={{ d: s.d, opacity: 0.8 }} transition={MOVE} />}
+                    {active && !open && <motion.path className="projects__flow" fill="none" stroke="#fff" strokeLinecap="round" initial={{ d: s.d, opacity: 0 }} animate={{ d: s.d, opacity: 0.8 }} transition={MOVE} />}
                   </g>
                 );
               })}
@@ -385,26 +528,80 @@ export default function ProjectsView({ onClose, onError }: Props) {
               onHover={(on) => setHover(on ? NORMAL_LIST : (cur) => (cur === NORMAL_LIST ? null : cur))}
             />
 
+            {/* the groups' frames, behind their projects */}
+            <AnimatePresence>
+              {board.groups.map((g, i) => {
+                const box = boxOf.get(g.id);
+                if (!box) return null;
+                const mine = board.projects.filter((p) => p.groupId === g.id);
+                const tasks = mine.flatMap((p) => p.tasks);
+                return (
+                  <GroupFrame
+                    key={g.id}
+                    group={g}
+                    box={box}
+                    from={eye}
+                    count={mine.length}
+                    done={tasks.filter((t) => t.done).length}
+                    total={tasks.length}
+                    dim={open !== null}
+                    lifted={lifted(g.id, null)}
+                    aimed={target?.kind === "group" && target.group === g.id}
+                    delay={delay(i)}
+                    naming={naming === g.id}
+                    onNamed={named}
+                    onGrab={(e) => grab(e, { kind: "group", id: g.id })}
+                    onFold={press(() => (open ? setOpen(null) : updateGroup(g, { folded: !g.folded })))}
+                    onRename={(name) => updateGroup(g, { name })}
+                    onColor={() => updateGroup(g, { color: PROJECT_COLORS[(PROJECT_COLORS.indexOf(g.color) + 1) % PROJECT_COLORS.length] })}
+                    onUngroup={() => ungroup(g)}
+                  />
+                );
+              })}
+            </AnimatePresence>
+
             {/* the projects around her */}
             <AnimatePresence>
-              {slots.map((s, i) => (
-                <ProjectCard
-                  key={s.project.id}
-                  slot={s}
-                  from={eye}
-                  isOpen={open === s.project.id}
-                  dim={open !== null && open !== s.project.id}
-                  delay={delay(i)}
-                  listMax={listMax}
-                  actions={actionsFor(s.project.id)}
-                  onToggle={() => setOpen(open === s.project.id ? null : s.project.id)}
-                  onHover={(on) => setHover(on ? s.project.id : (cur) => (cur === s.project.id ? null : cur))}
-                  onUpdate={(patch) => updateProject(s.project, patch)}
-                  onStatus={(st) => setStatus(s.project, st)}
-                  onRemove={() => removeProject(s.project)}
-                />
-              ))}
+              {board.projects.map((p, i) => {
+                const box = boxOf.get(p.id);
+                if (!box) return null; // inside a folded group
+                const inside = target?.kind === "group" && target.before === p.id;
+                return (
+                  <ProjectCard
+                    key={p.id}
+                    project={p}
+                    box={box}
+                    place={placeOf(box, p.tasks)}
+                    head={layout.head}
+                    from={eye}
+                    isOpen={open === p.id}
+                    dim={open !== null && open !== p.id}
+                    lifted={lifted(p.id, box.inGroup)}
+                    aimed={target?.kind === "merge" && target.project === p.id ? "merge" : inside ? "before" : null}
+                    delay={delay(i)}
+                    listMax={listMax}
+                    actions={actionsFor(p.id)}
+                    onGrab={(e) => grab(e, { kind: "project", id: p.id })}
+                    onToggle={press(() => setOpen(open === p.id ? null : p.id))}
+                    onHover={(on) => !drag && setHover(on ? p.id : (cur) => (cur === p.id ? null : cur))}
+                    onUpdate={(patch) => updateProject(p, patch)}
+                    onStatus={(st) => setStatus(p, st)}
+                    onRemove={() => removeProject(p)}
+                  />
+                );
+              })}
             </AnimatePresence>
+
+            {/* while dragging: where it would land, and the card under the pointer */}
+            {target?.kind === "column" && <div className="pdrop" style={{ left: target.x, top: target.y, width: target.w }} />}
+            {drag && dragName && (
+              <motion.div className="pghost" style={{ x: ghostX, y: ghostY, ["--accent" as string]: tint(dragName.color) }}>
+                <div style={{ width: layout.cardW }}>
+                  <i />
+                  <span>{dragName.name}</span>
+                </div>
+              </motion.div>
+            )}
 
             {board.projects.length === 0 && (
               <motion.p className="projects__empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.9 }}>
@@ -415,7 +612,7 @@ export default function ProjectsView({ onClose, onError }: Props) {
         )}
       </div>
 
-      <div className="projects__hint">{open ? "Esc closes the list" : "Press a project, the Normal Checklist, or Elise, to open its list"}</div>
+      <div className="projects__hint">{drag ? (target?.kind === "merge" ? "Let go to group these two" : target?.kind === "group" ? "Let go to put it in this group" : "Drop it beside a card to move it, or on a card to group them · Esc cancels") : open ? "Esc closes the list" : "Press a card to open its list · drag it to move it · drop it on another to group them"}</div>
     </motion.div>
   );
 }
@@ -442,7 +639,7 @@ function NormalCard({ pos, from, tasks, isOpen, hidden, dim, delay, listMax, act
   return (
     <motion.div
       className={`pcard-anchor center pnormal ${isOpen ? "open" : ""}`}
-      style={{ zIndex: isOpen ? 30 : 11, pointerEvents: hidden ? "none" : undefined, ["--accent" as string]: tint(NORMAL_COLOR) }}
+      style={{ zIndex: isOpen ? 30 : 11, pointerEvents: hidden ? "none" : undefined, ["--accent" as string]: tint(NORMAL_COLOR), ["--head" as string]: `${HEAD_H}px` }}
       initial={{ x: from.x, y: from.y, opacity: 0, scale: 0.5 }}
       animate={{ x: pos.x, y: pos.y, opacity: hidden ? 0 : dim ? 0.3 : 1, scale: 1 }}
       transition={{ ...MOVE, delay }}
@@ -487,7 +684,11 @@ function NormalCard({ pos, from, tasks, isOpen, hidden, dim, delay, listMax, act
 }
 
 interface CardProps {
-  slot: Slot;
+  project: Project;
+  box: Box;
+  place: { x: number; y: number; w: number };
+  /** The height of a closed card. */
+  head: number;
   from: { x: number; y: number };
   isOpen: boolean;
   dim: boolean;
@@ -499,10 +700,14 @@ interface CardProps {
   onUpdate: (patch: Partial<Pick<Project, "name" | "color">>) => void;
   onStatus: (status: ProjectStatus | null) => void;
   onRemove: () => void;
+  onGrab: (e: ReactPointerEvent) => void;
+  /** Being dragged right now. */
+  lifted: boolean;
+  /** Letting go now would group with this card, or land before it in its group. */
+  aimed: "merge" | "before" | null;
 }
 
-function ProjectCard({ slot, from, isOpen, dim, delay, listMax, actions, onToggle, onHover, onUpdate, onStatus, onRemove }: CardProps) {
-  const p = slot.project;
+function ProjectCard({ project: p, box, place, head, from, isOpen, dim, lifted, aimed, delay, listMax, actions, onGrab, onToggle, onHover, onUpdate, onStatus, onRemove }: CardProps) {
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(p.name);
   const [confirm, setConfirm] = useState(false);
@@ -531,17 +736,17 @@ function ProjectCard({ slot, from, isOpen, dim, delay, listMax, actions, onToggl
 
   return (
     <motion.div
-      className={`pcard-anchor ${slot.right ? "right" : "left"} ${isOpen ? "open" : ""} ${p.status ? `is-${p.status}` : ""}`}
-      style={{ zIndex: isOpen ? 30 : 10, ["--accent" as string]: tint(p.color) }}
+      className={`pcard-anchor ${box.right ? "right" : "left"} ${isOpen ? "open" : ""} ${box.inGroup ? "grouped" : ""} ${aimed ? `aimed-${aimed}` : ""} ${p.status ? `is-${p.status}` : ""}`}
+      style={{ zIndex: isOpen ? 30 : 10, ["--accent" as string]: tint(p.color), ["--head" as string]: `${head}px` }}
       initial={{ x: from.x, y: from.y, opacity: 0, scale: 0.5 }}
-      animate={{ x: slot.x, y: slot.y, opacity: dim ? 0.3 : 1, scale: 1 }}
+      animate={{ x: place.x, y: place.y, opacity: lifted ? 0.25 : dim ? 0.3 : 1, scale: 1 }}
       exit={{ x: from.x, y: from.y, opacity: 0, scale: 0.5, transition: { duration: 0.3 } }}
       transition={{ ...MOVE, delay }}
     >
       <motion.div
         className="pcard"
         initial={false}
-        animate={{ width: isOpen ? OPEN_W : CARD_W }}
+        animate={{ width: place.w }}
         transition={MOVE}
         onMouseEnter={() => onHover(true)}
         onMouseLeave={() => onHover(false)}
@@ -562,7 +767,7 @@ function ProjectCard({ slot, from, isOpen, dim, delay, listMax, actions, onToggl
             </motion.span>
           )}
         </AnimatePresence>
-        <div className="pcard__head" onClick={() => !renaming && onToggle()} role="button" title={isOpen ? "Close" : `Open ${p.name}`}>
+        <div className="pcard__head" onPointerDown={(e) => !renaming && onGrab(e)} onClick={() => !renaming && onToggle()} role="button" title={isOpen ? "Close" : p.name}>
           {renaming ? (
             <input
               className="pcard__rename"

@@ -137,7 +137,29 @@ export interface Project {
   color: string;
   /** A tag set and cleared at will: finished for now, fully finished, or none. */
   status: ProjectStatus | null;
+  /** The group it is in, if any. */
+  groupId: string | null;
+  /** Its column (0–3) when not in a group; null until something is first moved. */
+  col: number | null;
+  position: number;
   tasks: ProjectTask[];
+}
+
+/** A named frame around some projects. Dissolving it keeps the projects. */
+export interface ProjectGroup {
+  id: string;
+  name: string;
+  color: string;
+  folded: boolean;
+  col: number | null;
+  position: number;
+}
+
+/** One thing in a column of the Projects view: a project, or a group with its projects in order. */
+export interface ProjectEntry {
+  id: string;
+  group: boolean;
+  items: string[];
 }
 
 /** The Projects view: Elise's own list in the middle, the projects around her. */
@@ -146,6 +168,7 @@ export interface ProjectsBoard {
   /** The "Normal Checklist" above Elise: everyday to-dos. */
   normal: ProjectTask[];
   projects: Project[];
+  groups: ProjectGroup[];
 }
 
 // ---------- File sizes (Settings → Custom functions) ----------

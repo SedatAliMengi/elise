@@ -476,6 +476,27 @@ fn project_remove(state: tauri::State<AppState>, id: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
+fn projects_arrange(state: tauri::State<AppState>, columns: Vec<Vec<projects::Entry>>) -> CmdResult<()> {
+    projects::arrange(&state.db.lock().unwrap(), &columns)
+}
+
+#[tauri::command]
+fn project_group_add(state: tauri::State<AppState>, name: String, color: String) -> CmdResult<projects::ProjectGroup> {
+    projects::add_group(&state.db.lock().unwrap(), &name, &color)
+}
+
+#[tauri::command]
+fn project_group_update(state: tauri::State<AppState>, id: String, name: String, color: String, folded: bool) -> CmdResult<()> {
+    projects::update_group(&state.db.lock().unwrap(), &id, &name, &color, folded)
+}
+
+/// Dissolves the group only: its projects and their tasks stay.
+#[tauri::command]
+fn project_group_remove(state: tauri::State<AppState>, id: String) -> CmdResult<()> {
+    state.db.lock().unwrap().project_group_remove(&id)
+}
+
+#[tauri::command]
 fn task_add(state: tauri::State<AppState>, project_id: String, text: String) -> CmdResult<projects::ProjectTask> {
     projects::add_task(&state.db.lock().unwrap(), &project_id, &text)
 }
@@ -732,6 +753,10 @@ pub fn run() {
             project_update,
             project_set_status,
             project_remove,
+            projects_arrange,
+            project_group_add,
+            project_group_update,
+            project_group_remove,
             task_add,
             task_set_done,
             task_set_text,

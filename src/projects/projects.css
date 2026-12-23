@@ -80,6 +80,11 @@
   position: relative;
   flex: 1;
   min-height: 0;
+  overflow: hidden; /* a scrolled column must not slide under the top row */
+}
+.projects__space.dragging,
+.projects__space.dragging * {
+  cursor: grabbing !important;
 }
 .projects__links {
   position: absolute;
@@ -189,8 +194,9 @@
 }
 .pcard {
   position: absolute;
-  top: -28px;
-  border-radius: 14px;
+  top: 0;
+  left: 0;
+  border-radius: 13px;
   background: linear-gradient(180deg, rgba(27, 18, 44, 0.95), rgba(13, 8, 22, 0.95));
   border: 1px solid color-mix(in srgb, var(--accent) 34%, #2c2042);
   box-shadow:
@@ -199,12 +205,6 @@
   transition:
     border-color 0.25s,
     box-shadow 0.3s;
-}
-.pcard-anchor.right .pcard {
-  left: 0;
-}
-.pcard-anchor.left .pcard {
-  right: 0;
 }
 .pcard:hover,
 .pcard-anchor.open .pcard {
@@ -217,7 +217,7 @@
 /* Where the wire from Elise plugs in. */
 .pcard__node {
   position: absolute;
-  top: 28px;
+  top: calc(var(--head, 34px) / 2);
   width: 9px;
   height: 9px;
   margin-top: -4.5px;
@@ -228,21 +228,24 @@
     0 0 10px var(--accent);
   z-index: 2;
 }
-.pcard-anchor.right .pcard__node {
+.pcard-anchor.right .pcard__node,
+.pgroup.right > .pcard__node {
   left: -5px;
 }
-.pcard-anchor.left .pcard__node {
+.pcard-anchor.left .pcard__node,
+.pgroup.left > .pcard__node {
   right: -5px;
 }
 .pcard__head {
   position: relative;
-  height: 56px;
+  height: var(--head, 46px);
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 16px 0 18px;
+  gap: 8px;
+  padding: 0 13px 2px 15px;
   cursor: pointer;
-  border-radius: 14px;
+  border-radius: 13px;
+  touch-action: none;
 }
 .pcard__name {
   flex: 1;
@@ -250,7 +253,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 15.5px;
+  font-size: 14.5px;
   font-weight: 500;
   letter-spacing: 0.01em;
   color: #f4eefc;
@@ -274,9 +277,9 @@
 }
 .pcard__bar {
   position: absolute;
-  left: 18px;
-  right: 16px;
-  bottom: 9px;
+  left: 15px;
+  right: 13px;
+  bottom: 6px;
   height: 2px;
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.07);
@@ -345,6 +348,177 @@
 .pcard__tool.danger.sure {
   background: var(--pupil-soft);
   color: #ff9c9c;
+}
+
+/* ---------------- moving and grouping ---------------- */
+
+/* In a group the wire goes to the group, not to each card. */
+.pcard-anchor.grouped .pcard__node {
+  display: none;
+}
+.aimed-merge .pcard {
+  border-color: var(--accent);
+  outline: 2px dashed var(--accent);
+  outline-offset: 5px;
+}
+.aimed-before .pcard::before,
+.pdrop {
+  content: "";
+  position: absolute;
+  height: 3px;
+  border-radius: 3px;
+  background: #e2d4ff;
+}
+.aimed-before .pcard::before {
+  left: 0;
+  right: 0;
+  top: -9px;
+}
+.pdrop {
+  z-index: 20;
+  margin-top: -1.5px;
+  pointer-events: none;
+}
+/* What follows the pointer: light on purpose, only its transform changes. */
+.pghost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  z-index: 50;
+  pointer-events: none;
+}
+.pghost > div {
+  position: absolute;
+  left: -28px;
+  top: -20px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: #22163a;
+  border: 1px solid var(--accent);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.6);
+  font-size: 14px;
+  font-weight: 500;
+  color: #f4eefc;
+}
+.pghost i {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.pghost span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pgroup {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 9;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--accent) 7%, rgba(10, 6, 18, 0.88));
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, #2c2042);
+  transition:
+    border-color 0.2s,
+    background-color 0.2s;
+}
+.pgroup.aimed {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, rgba(10, 6, 18, 0.88));
+}
+.pgroup > .pcard__node {
+  top: 17px;
+}
+.pgroup__head {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 11px 0 12px;
+  cursor: pointer;
+  touch-action: none;
+}
+.pgroup.folded .pgroup__head {
+  height: 38px;
+}
+.pgroup__dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  transition: scale 0.15s;
+}
+.pgroup__dot:hover {
+  scale: 1.35;
+}
+.pgroup__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--accent) 45%, #f4eefc);
+}
+.pgroup__head .pcard__rename {
+  height: 25px;
+  font-size: 13px;
+}
+.pgroup__tools {
+  display: none;
+  gap: 2px;
+}
+.pgroup__head:hover .pgroup__tools {
+  display: flex;
+}
+.pgroup__head:hover .pgroup__count {
+  display: none;
+}
+.dragging .pgroup__tools {
+  display: none !important;
+}
+.pgroup__tools button {
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.pgroup__tools button:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text);
+}
+.pgroup__count {
+  flex: none;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+.pgroup__fold {
+  flex: none;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+.pgroup__empty {
+  margin: 2px 8px 0;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 35%, #2c2042);
+  font-size: 11.5px;
+  color: var(--text-faint);
 }
 
 /* ---------------- tags: finished for now / fully finished ---------------- */
@@ -647,12 +821,12 @@
 
 /* ---------------- the Normal Checklist, above Elise ---------------- */
 .pcard-anchor.center .pcard {
-  left: 0;
+  top: calc(var(--head) / -2);
   translate: -50% 0;
 }
 /* its wire comes up from her eye into the bottom of the head */
 .pcard-anchor.center .pcard__node {
-  top: 56px;
+  top: var(--head);
   left: 50%;
   margin-left: -4.5px;
 }

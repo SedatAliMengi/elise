@@ -2,8 +2,10 @@
 //! task list the owner fully controls (add, tick, rename, remove, reorder).
 //! Elise has a list of her own too, stored under the list id [`ELISE_LIST`], and
 //! above her sits the owner's everyday to-do list, [`NORMAL_LIST`] ("Normal Checklist").
+//! The owner drags the cards into [`COLUMNS`] columns (two on each side of her) and
+//! can put projects into named groups. Dissolving a group never removes a project.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::db::Db;
 
@@ -11,7 +13,10 @@ use crate::db::Db;
 pub const ELISE_LIST: &str = "elise";
 /// The id of the "Normal Checklist" above Elise (everyday to-dos, not a project).
 pub const NORMAL_LIST: &str = "normal";
-pub const MAX_PROJECTS: usize = 14;
+pub const MAX_PROJECTS: usize = 24;
+pub const MAX_GROUPS: usize = 8;
+/// 0 = far left, 1 = left of Elise, 2 = right of Elise, 3 = far right.
+pub const COLUMNS: usize = 4;
 const MAX_NAME: usize = 40;
 const MAX_TEXT: usize = 300;
 /// Tag: "Finished for now".
@@ -38,7 +43,34 @@ pub struct Project {
     pub color: String,
     /// A tag the owner sets and clears at will: [`FOR_NOW`], [`DONE`], or none.
     pub status: Option<String>,
+    /// The group it is in, if any.
+    pub group_id: Option<String>,
+    /// Its column when it is not in a group; none until the owner first moves something.
+    pub col: Option<i64>,
+    pub position: i64,
     pub tasks: Vec<ProjectTask>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectGroup {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    /// Folded: only its name shows.
+    pub folded: bool,
+    pub col: Option<i64>,
+    pub position: i64,
+}
+
+/// One thing in a column: a project, or a group with its projects in order.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Entry {
+    pub id: String,
+    #[serde(default)]
+    pub group: bool,
+    #[serde(default)]
+    pub items: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -47,6 +79,7 @@ pub struct ProjectsBoard {
     pub elise: Vec<ProjectTask>,
     pub normal: Vec<ProjectTask>,
     pub projects: Vec<Project>,
+    pub groups: Vec<ProjectGroup>,
 }
 
 fn clean(text: &str, max: usize, empty: &str) -> Result<String, String> {
@@ -70,7 +103,7 @@ fn check_list(db: &Db, list: &str) -> Result<(), String> {
 }
 
 pub fn board(db: &Db) -> Result<ProjectsBoard, String> {
-    Ok(ProjectsBoard { elise: db.project_tasks(ELISE_LIST)?, normal: db.project_tasks(NORMAL_LIST)?, projects: db.projects()? })
+    Ok(ProjectsBoard { elise: db.project_tasks(ELISE_LIST)?, normal: db.project_tasks(NORMAL_LIST)?, projects: db.projects()?, groups: db.project_groups()? })
 }
 
 pub fn add_project(db: &Db, name: &str) -> Result<Project, String> {
@@ -96,6 +129,51 @@ pub fn set_status(db: &Db, id: &str, status: Option<&str>) -> Result<(), String>
         None | Some(FOR_NOW) | Some(DONE) => db.project_set_status(id, status),
         Some(_) => Err("Unknown tag.".into()),
     }
+}
+
+pub fn add_group(db: &Db, name: &str, color: &str) -> Result<ProjectGroup, String> {
+    let name = clean(name, MAX_NAME, "Give the group a name.")?;
+    if !is_color(color) {
+        return Err("That is not a colour.".into());
+    }
+    if db.project_groups()?.len() >= MAX_GROUPS {
+        return Err(format!("At most {MAX_GROUPS} groups."));
+    }
+    db.project_group_add(&name, color)
+}
+
+pub fn update_group(db: &Db, id: &str, name: &str, color: &str, folded: bool) -> Result<(), String> {
+    let name = clean(name, MAX_NAME, "Give the group a name.")?;
+    if !is_color(color) {
+        return Err("That is not a colour.".into());
+    }
+    db.project_group_update(id, &name, color, folded)
+}
+
+pub fn arrange(db: &Db, columns: &[Vec<Entry>]) -> Result<(), String> {
+    if columns.len() != COLUMNS {
+        return Err("The columns don't add up.".into());
+    }
+    db.projects_arrange(columns)
+}
+
+/// What a project is called in the text lists: `active, in the group "Games"`.
+fn tag_of(p: &Project, group: Option<&str>) -> String {
+    let tag = match p.status.as_deref() {
+        Some(FOR_NOW) => "finished for now",
+        Some(DONE) => "fully finished",
+        _ => "active",
+    };
+    match group {
+        Some(g) => format!("{tag}, in the group \"{g}\""),
+        None => tag.to_string(),
+    }
+}
+
+/// The name of the group a project is in.
+fn group_of<'a>(p: &Project, groups: &'a [ProjectGroup]) -> Option<&'a str> {
+    let id = p.group_id.as_deref()?;
+    groups.iter().find(|g| g.id == id).map(|g| g.name.as_str())
 }
 
 pub fn add_task(db: &Db, list: &str, text: &str) -> Result<ProjectTask, String> {
@@ -135,13 +213,12 @@ pub fn planner_text(db: &Db, name: Option<&str>) -> Result<String, String> {
             if done > 0 { format!(" ({done} done)") } else { String::new() }
         ));
     };
-    for p in db.projects()?.iter().filter(|p| hit(&p.name)) {
-        let tag = match p.status.as_deref() {
-            Some(FOR_NOW) => "finished for now",
-            Some(DONE) => "fully finished",
-            _ => "active",
-        };
-        list(format!("Project \"{}\" ({tag})", p.name), &p.tasks);
+    let groups = db.project_groups()?;
+    for p in &db.projects()? {
+        let group = group_of(p, &groups);
+        if hit(&p.name) || group.is_some_and(&hit) {
+            list(format!("Project \"{}\" ({})", p.name, tag_of(p, group)), &p.tasks);
+        }
     }
     if hit("elise") {
         list("Elise's own list".into(), &db.project_tasks(ELISE_LIST)?);
@@ -185,13 +262,12 @@ pub fn checklist_text(db: &Db, name: Option<&str>) -> Result<String, String> {
         }
     };
     let projects = db.projects()?;
-    for p in projects.iter().filter(|p| hit(&p.name)) {
-        let tag = match p.status.as_deref() {
-            Some(FOR_NOW) => "finished for now",
-            Some(DONE) => "fully finished",
-            _ => "active",
-        };
-        list(format!("Project \"{}\" ({tag})", p.name), &p.tasks);
+    let groups = db.project_groups()?;
+    for p in &projects {
+        let group = group_of(p, &groups);
+        if hit(&p.name) || group.is_some_and(&hit) {
+            list(format!("Project \"{}\" ({})", p.name, tag_of(p, group)), &p.tasks);
+        }
     }
     if hit("elise") {
         list("Elise's own list".into(), &db.project_tasks(ELISE_LIST)?);
@@ -294,6 +370,55 @@ mod tests {
         let one = planner_text(&db, Some("barusu'nun")).unwrap();
         assert!(one.contains("Barusu") && !one.contains("Dietia"), "{one}");
         assert!(planner_text(&db, Some("nope")).unwrap().contains("No project matches. Projects: Barusu, Dietia."));
+    }
+
+    #[test]
+    fn moving_and_grouping() {
+        let db = Db::memory().unwrap();
+        let ids: Vec<String> = ["Atlas", "Birch", "Cedar", "Dune"].iter().map(|n| add_project(&db, n).unwrap().id).collect();
+        add_task(&db, &ids[1], "keep me").unwrap();
+        let g = add_group(&db, " Games ", COLORS[0]).unwrap();
+        assert_eq!(g.name, "Games");
+        assert!(add_group(&db, " ", COLORS[0]).is_err());
+        assert!(add_group(&db, "x", "red").is_err());
+
+        let one = |id: &str| Entry { id: id.into(), group: false, items: vec![] };
+        let grp = |id: &str, items: &[&String]| Entry { id: id.into(), group: true, items: items.iter().map(|s| s.to_string()).collect() };
+        // D | group(C, B) | A | -   with an unknown project and an unknown group thrown in
+        let cols = vec![vec![one(&ids[3]), one("ghost")], vec![grp(&g.id, &[&ids[2], &ids[1]])], vec![one(&ids[0]), grp("nope", &[&ids[0]])], vec![]];
+        arrange(&db, &cols).unwrap();
+        assert!(arrange(&db, &cols[..2]).is_err());
+
+        let v = board(&db).unwrap();
+        assert_eq!(v.projects.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Dune", "Cedar", "Birch", "Atlas"]);
+        assert_eq!(v.projects.iter().map(|p| p.col).collect::<Vec<_>>(), [Some(0), None, None, Some(2)]);
+        assert_eq!(v.projects[1].group_id.as_deref(), Some(g.id.as_str()));
+        assert_eq!(v.projects[3].group_id, None);
+        assert_eq!(v.groups[0].col, Some(1));
+
+        // Claude and the planner see the group, and can ask for it by name.
+        let t = checklist_text(&db, Some("games")).unwrap();
+        assert!(t.contains("Project \"Birch\" (active, in the group \"Games\"): 1 open") && !t.contains("Project \"Atlas\""), "{t}");
+
+        update_group(&db, &g.id, "Play", "#112233", true).unwrap();
+        let v = board(&db).unwrap();
+        assert_eq!((v.groups[0].name.as_str(), v.groups[0].folded), ("Play", true));
+
+        // Dissolving a group keeps its projects, their tasks and their place.
+        db.project_group_remove(&g.id).unwrap();
+        let v = board(&db).unwrap();
+        assert!(v.groups.is_empty());
+        assert_eq!(v.projects.iter().map(|p| (p.name.as_str(), p.col)).collect::<Vec<_>>(), [("Dune", Some(0)), ("Cedar", Some(1)), ("Birch", Some(1)), ("Atlas", Some(2))]);
+        assert_eq!(texts(&v.projects[2].tasks), ["keep me"]);
+    }
+
+    #[test]
+    fn group_limit() {
+        let db = Db::memory().unwrap();
+        for i in 0..MAX_GROUPS {
+            add_group(&db, &format!("G{i}"), COLORS[0]).unwrap();
+        }
+        assert!(add_group(&db, "one too many", COLORS[0]).is_err());
     }
 
     #[test]

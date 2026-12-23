@@ -8,6 +8,8 @@ import type {
   ChecklistItem,
   ChecklistView,
   Project,
+  ProjectEntry,
+  ProjectGroup,
   ProjectStatus,
   ProjectsBoard,
   ProjectTask,
@@ -72,6 +74,12 @@ export const api = {
   projectUpdate: (id: string, name: string, color: string) => invoke<void>("project_update", { id, name, color }),
   projectSetStatus: (id: string, status: ProjectStatus | null) => invoke<void>("project_set_status", { id, status }),
   projectRemove: (id: string) => invoke<void>("project_remove", { id }),
+  /** Save where every card stands: four columns, top to bottom. */
+  projectsArrange: (columns: ProjectEntry[][]) => invoke<void>("projects_arrange", { columns }),
+  projectGroupAdd: (name: string, color: string) => invoke<ProjectGroup>("project_group_add", { name, color }),
+  projectGroupUpdate: (id: string, name: string, color: string, folded: boolean) => invoke<void>("project_group_update", { id, name, color, folded }),
+  /** Dissolves the group; its projects stay. */
+  projectGroupRemove: (id: string) => invoke<void>("project_group_remove", { id }),
   /** `projectId` is a project's id, ELISE_LIST for her own list, or NORMAL_LIST for the Normal Checklist. */
   taskAdd: (projectId: string, text: string) => invoke<ProjectTask>("task_add", { projectId, text }),
   taskSetDone: (id: string, done: boolean) => invoke<void>("task_set_done", { id, done }),

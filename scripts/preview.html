@@ -67,6 +67,12 @@
   let BOARD;
   try { BOARD = JSON.parse(localStorage.getItem("elise-preview-board")) || seedBoard(); } catch { BOARD = seedBoard(); }
   if (params.get("reset")) BOARD = seedBoard();
+  if (params.get("many")) { // ?many=1: as many projects as a busy board
+    BOARD = seedBoard();
+    ["Harbour", "Biology info model", "Quarry", "Tide", "A phone game with a friend"].forEach((n, i) => BOARD.projects.push(pj("m" + i, n, ["#5b6cff", "#22b8cf", "#f2a93b"][i % 3], [["First step", false], ["A much longer task that explains itself at length, wraps over several lines in the list and has to stay readable while the card is open", false]])));
+  }
+  BOARD.groups ||= [];
+  BOARD.projects.forEach((p, i) => { p.groupId ??= null; p.col ??= null; p.position ??= i + 1; });
   if (!BOARD.normal) BOARD.normal = [["n1", "Buy groceries", false], ["n2", "Call the bank", true], ["n3", "Clean the desk", false]].map(([id, text, done]) => ({ id, projectId: "normal", text, done }));
   const saveBoard = () => { try { localStorage.setItem("elise-preview-board", JSON.stringify(BOARD)); } catch {} };
   const listOf = (id) => (id === "elise" ? BOARD.elise : id === "normal" ? (BOARD.normal ||= []) : BOARD.projects.find((p) => p.id === id).tasks);
@@ -167,10 +173,30 @@
         case "checklist_set_done": LIST.find((i) => i.id === args.id).done = args.done; return null;
         case "checklist_remove": LIST.splice(LIST.findIndex((i) => i.id === args.id), 1); return null;
         case "projects_get": return JSON.parse(JSON.stringify(BOARD));
-        case "project_add": { const p = { id: uid(), name: args.name, color: PCOLORS[BOARD.projects.length % PCOLORS.length], status: null, tasks: [] }; BOARD.projects.push(p); saveBoard(); return JSON.parse(JSON.stringify(p)); }
+        case "project_add": { const p = { id: uid(), name: args.name, color: PCOLORS[BOARD.projects.length % PCOLORS.length], status: null, groupId: null, col: null, position: 999 + BOARD.projects.length, tasks: [] }; BOARD.projects.push(p); saveBoard(); return JSON.parse(JSON.stringify(p)); }
         case "project_update": { const p = BOARD.projects.find((p) => p.id === args.id); p.name = args.name; p.color = args.color; saveBoard(); return null; }
         case "project_set_status": BOARD.projects.find((p) => p.id === args.id).status = args.status; saveBoard(); return null;
         case "project_remove": BOARD.projects = BOARD.projects.filter((p) => p.id !== args.id); saveBoard(); return null;
+        case "projects_arrange": {
+          let pos = 0;
+          const P = (id) => BOARD.projects.find((p) => p.id === id);
+          args.columns.forEach((c, col) => c.forEach((en) => {
+            pos++;
+            if (!en.group) { const p = P(en.id); if (p) Object.assign(p, { col, position: pos, groupId: null }); return; }
+            const g = BOARD.groups.find((g) => g.id === en.id); if (!g) return;
+            Object.assign(g, { col, position: pos });
+            en.items.forEach((id) => { pos++; const p = P(id); if (p) Object.assign(p, { col: null, position: pos, groupId: en.id }); });
+          }));
+          BOARD.projects.sort((a, b) => a.position - b.position);
+          saveBoard(); return null;
+        }
+        case "project_group_add": { const g = { id: uid(), name: args.name, color: args.color, folded: false, col: null, position: 999 }; BOARD.groups.push(g); saveBoard(); return { ...g }; }
+        case "project_group_update": Object.assign(BOARD.groups.find((g) => g.id === args.id), { name: args.name, color: args.color, folded: args.folded }); saveBoard(); return null;
+        case "project_group_remove": {
+          const g = BOARD.groups.find((g) => g.id === args.id);
+          BOARD.projects.forEach((p) => { if (p.groupId === args.id) { p.groupId = null; p.col = g.col; } });
+          BOARD.groups = BOARD.groups.filter((x) => x !== g); saveBoard(); return null;
+        }
         case "task_add": { const t = tk(args.projectId, args.text); listOf(args.projectId).push(t); saveBoard(); return { ...t }; }
         case "task_set_done": { const [, t] = findTask(args.id); if (t) t.done = args.done; saveBoard(); return null; }
         case "task_set_text": { const [, t] = findTask(args.id); if (t) t.text = args.text; saveBoard(); return null; }

@@ -8,7 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::checklist::ChecklistItem;
 use crate::model::{Change, Event, Reminder};
-use crate::projects::{Project, ProjectTask};
+use crate::projects::{Entry, Project, ProjectGroup, ProjectTask};
 
 pub type DbResult<T> = Result<T, String>;
 
@@ -98,6 +98,15 @@ impl Db {
                 position INTEGER NOT NULL,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS project_groups (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                color TEXT NOT NULL,
+                folded INTEGER NOT NULL DEFAULT 0,
+                col INTEGER,
+                position INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS project_tasks (
                 id TEXT PRIMARY KEY,
                 project_id TEXT NOT NULL,
@@ -119,6 +128,13 @@ impl Db {
         let has_status = conn.prepare("SELECT status FROM projects LIMIT 0").is_ok();
         if !has_status {
             conn.execute("ALTER TABLE projects ADD COLUMN status TEXT", []).map_err(e)?;
+        }
+        // Added with moving and grouping (2026-12-23).
+        if conn.prepare("SELECT group_id FROM projects LIMIT 0").is_err() {
+            conn.execute("ALTER TABLE projects ADD COLUMN group_id TEXT", []).map_err(e)?;
+        }
+        if conn.prepare("SELECT col FROM projects LIMIT 0").is_err() {
+            conn.execute("ALTER TABLE projects ADD COLUMN col INTEGER", []).map_err(e)?;
         }
         Ok(Self { conn })
     }
@@ -462,18 +478,112 @@ impl Db {
     }
 
     pub fn projects(&self) -> DbResult<Vec<Project>> {
-        let heads: Vec<(String, String, String, Option<String>)> = {
-            let mut stmt = self.conn.prepare_cached("SELECT id, name, color, status FROM projects ORDER BY position, created_at").map_err(e)?;
-            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(e)?;
+        let mut projects: Vec<Project> = {
+            let mut stmt = self
+                .conn
+                .prepare_cached("SELECT id, name, color, status, group_id, col, position FROM projects ORDER BY position, created_at")
+                .map_err(e)?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(Project {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        color: r.get(2)?,
+                        status: r.get(3)?,
+                        group_id: r.get(4)?,
+                        col: r.get(5)?,
+                        position: r.get(6)?,
+                        tasks: Vec::new(),
+                    })
+                })
+                .map_err(e)?;
             rows.collect::<Result<_, _>>().map_err(e)?
         };
-        heads
-            .into_iter()
-            .map(|(id, name, color, status)| {
-                let tasks = self.project_tasks(&id)?;
-                Ok(Project { id, name, color, status, tasks })
+        for p in &mut projects {
+            p.tasks = self.project_tasks(&p.id)?;
+        }
+        Ok(projects)
+    }
+
+    pub fn project_groups(&self) -> DbResult<Vec<ProjectGroup>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT id, name, color, folded, col, position FROM project_groups ORDER BY position, created_at")
+            .map_err(e)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(ProjectGroup { id: r.get(0)?, name: r.get(1)?, color: r.get(2)?, folded: r.get::<_, i64>(3)? != 0, col: r.get(4)?, position: r.get(5)? })
             })
-            .collect()
+            .map_err(e)?;
+        rows.collect::<Result<_, _>>().map_err(e)
+    }
+
+    /// The next free place at the end, shared by projects and groups.
+    fn next_position(&self) -> DbResult<i64> {
+        self.conn
+            .query_row(
+                "SELECT MAX(COALESCE((SELECT MAX(position) FROM projects), 0), COALESCE((SELECT MAX(position) FROM project_groups), 0)) + 1",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(e)
+    }
+
+    pub fn project_group_add(&self, name: &str, color: &str) -> DbResult<ProjectGroup> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let position = self.next_position()?;
+        self.conn
+            .execute(
+                "INSERT INTO project_groups (id, name, color, position, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, name, color, position, now()],
+            )
+            .map_err(e)?;
+        Ok(ProjectGroup { id, name: name.to_string(), color: color.to_string(), folded: false, col: None, position })
+    }
+
+    pub fn project_group_update(&self, id: &str, name: &str, color: &str, folded: bool) -> DbResult<()> {
+        self.conn
+            .execute("UPDATE project_groups SET name = ?2, color = ?3, folded = ?4 WHERE id = ?1", params![id, name, color, folded as i64])
+            .map_err(e)?;
+        Ok(())
+    }
+
+    /// Dissolve a group. Its projects (and their tasks) stay, in the group's place.
+    pub fn project_group_remove(&self, id: &str) -> DbResult<()> {
+        let tx = self.conn.unchecked_transaction().map_err(e)?;
+        tx.execute(
+            "UPDATE projects SET group_id = NULL, col = (SELECT col FROM project_groups WHERE id = ?1) WHERE group_id = ?1",
+            [id],
+        )
+        .map_err(e)?;
+        tx.execute("DELETE FROM project_groups WHERE id = ?1", [id]).map_err(e)?;
+        tx.commit().map_err(e)
+    }
+
+    /// Save where everything stands: per column, top to bottom. Positions count
+    /// on across the columns, a group's projects right after the group. Unknown
+    /// ids are ignored; anything not mentioned stays as it was.
+    pub fn projects_arrange(&self, columns: &[Vec<Entry>]) -> DbResult<()> {
+        let tx = self.conn.unchecked_transaction().map_err(e)?;
+        let mut pos = 0i64;
+        for (col, entries) in columns.iter().enumerate() {
+            for en in entries {
+                pos += 1;
+                if !en.group {
+                    tx.execute("UPDATE projects SET col = ?2, position = ?3, group_id = NULL WHERE id = ?1", params![en.id, col as i64, pos]).map_err(e)?;
+                    continue;
+                }
+                let known = tx.execute("UPDATE project_groups SET col = ?2, position = ?3 WHERE id = ?1", params![en.id, col as i64, pos]).map_err(e)?;
+                if known == 0 {
+                    continue;
+                }
+                for id in &en.items {
+                    pos += 1;
+                    tx.execute("UPDATE projects SET col = NULL, position = ?3, group_id = ?2 WHERE id = ?1", params![id, en.id, pos]).map_err(e)?;
+                }
+            }
+        }
+        tx.commit().map_err(e)
     }
 
     pub fn project_exists(&self, id: &str) -> DbResult<bool> {
@@ -486,14 +596,14 @@ impl Db {
 
     pub fn project_add(&self, name: &str, color: &str) -> DbResult<Project> {
         let id = uuid::Uuid::new_v4().to_string();
+        let position = self.next_position()?;
         self.conn
             .execute(
-                "INSERT INTO projects (id, name, color, position, created_at)
-                 VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(position), 0) + 1 FROM projects), ?4)",
-                params![id, name, color, now()],
+                "INSERT INTO projects (id, name, color, position, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, name, color, position, now()],
             )
             .map_err(e)?;
-        Ok(Project { id, name: name.to_string(), color: color.to_string(), status: None, tasks: Vec::new() })
+        Ok(Project { id, name: name.to_string(), color: color.to_string(), status: None, group_id: None, col: None, position, tasks: Vec::new() })
     }
 
     pub fn project_update(&self, id: &str, name: &str, color: &str) -> DbResult<()> {
