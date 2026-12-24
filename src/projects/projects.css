@@ -437,6 +437,7 @@
   top: 17px;
 }
 .pgroup__head {
+  position: relative;
   height: 34px;
   display: flex;
   align-items: center;
@@ -459,30 +460,44 @@
 .pgroup__dot:hover {
   scale: 1.35;
 }
+/* A long name takes a second line; both fit in the head's 34 px. */
 .pgroup__name {
   flex: 1;
   min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
   font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: color-mix(in srgb, var(--accent) 45%, #f4eefc);
 }
+.pgroup__name.long {
+  font-size: 11.5px;
+}
 .pgroup__head .pcard__rename {
   height: 25px;
   font-size: 13px;
 }
+/* Over the end of the name, not beside it: the name must not re-wrap under the mouse. */
 .pgroup__tools {
   display: none;
+  position: absolute;
+  right: 24px;
+  top: 50%;
+  translate: 0 -50%;
+  padding-left: 14px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 9%, #0d0818) 14px);
   gap: 2px;
 }
 .pgroup__head:hover .pgroup__tools {
   display: flex;
 }
 .pgroup__head:hover .pgroup__count {
-  display: none;
+  visibility: hidden;
 }
 .dragging .pgroup__tools {
   display: none !important;

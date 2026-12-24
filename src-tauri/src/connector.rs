@@ -186,13 +186,17 @@ pub fn call(db: &mut Db, cfg: &Cfg, tool: &str, input: &Value) -> Reply {
             }
             Reply::from_read(llm::free_time_text(db, cfg.default_event_minutes, cfg.now, input))
         }
-        "projects" => {
+        "projects" | "products" => {
             let name = match input.get("name") {
                 None | Some(Value::Null) => None,
                 Some(Value::String(s)) => Some(s.as_str()),
                 Some(_) => return Reply::fail("name must be text."),
             };
-            Reply::from_read(crate::projects::checklist_text(db, name))
+            Reply::from_read(if tool == "products" {
+                crate::projects::products_text(db, name)
+            } else {
+                crate::projects::checklist_text(db, name)
+            })
         }
         "find_events" => match check_input(input, &[], &["from", "to"], &[]) {
             Ok(()) => event_tool(db, cfg, tool, input),
@@ -633,6 +637,31 @@ mod tests {
         for tool in ["get_projects", "add_task", "task_set_done", "ask_clarification", "set_settings"] {
             assert!(!call(&mut db, &c, tool, &json!({})).ok, "{tool}");
         }
+    }
+
+    #[test]
+    fn products_are_read_and_never_changed() {
+        let mut db = Db::memory().unwrap();
+        let c = cfg("2027-03-01T09:00");
+        assert_eq!(call(&mut db, &c, "products", &json!({})).text, "There are no products yet.");
+        let a = projects::add_product(&db, "Skill pack").unwrap();
+        projects::add_product(&db, "Desktop app").unwrap();
+        projects::update_product(&db, &a.id, "Skill pack", projects::LIVE).unwrap();
+        projects::set_product_note(&db, &a.id, "Price: 5\n\nAsk for a demo").unwrap();
+        let before = db.products().unwrap();
+
+        let all = call(&mut db, &c, "products", &json!({}));
+        assert!(all.ok && !all.changed && all.changes.is_empty(), "{all:?}");
+        assert!(all.text.contains("Product \"Skill pack\" (live)\n  Note:\n  | Price: 5\n  | \n  | Ask for a demo"), "{}", all.text);
+        assert!(all.text.contains("Product \"Desktop app\" (not ready)"), "{}", all.text);
+        assert!(!call(&mut db, &c, "products", &json!({"name": 5})).ok);
+        // Asking for the projects doesn't bring the products along.
+        assert!(!call(&mut db, &c, "projects", &json!({})).text.contains("Skill pack"));
+
+        for tool in ["product_add", "product_update", "product_set_note", "product_remove", "products_reorder"] {
+            assert!(!call(&mut db, &c, tool, &json!({"id": a.id, "name": "X", "note": "X", "status": "live"})).ok, "{tool}");
+        }
+        assert_eq!(db.products().unwrap(), before);
     }
 
     #[test]

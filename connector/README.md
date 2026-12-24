@@ -20,6 +20,7 @@ Claude starts it and talks to it; it passes each request on to the Elise app, wh
 | `elise_briefing` | Events, clashes and free time for a day or a week. |
 | `elise_free_time` | Free gaps long enough for a new event. |
 | `elise_projects` | Projects and task lists, **read only**. |
+| `elise_products` | Products with their tag (live / not ready) and note, **read only**. |
 | `elise_undo` | Undo the last calendar change. |
 
 Changes show up in Elise straight away, reminders included, and Elise's own Undo can revert them too.
@@ -57,8 +58,8 @@ claude mcp add --scope user elise -- node "C:\Users\<you>\Desktop\Elise\connecto
 - **Token.** Every time Elise starts she picks a new port and a new random token and writes them to
   `.elise\connector.json` in your user folder. A request without that token is refused. The file is read
   again on every call, so restarting Elise needs no reconfiguration. The token is never logged.
-- **Projects are read only.** The task lists are yours to edit: there is no tool that adds, ticks,
-  changes or removes a task.
+- **Projects and products are read only.** The task lists are yours to edit: there is no tool that adds, ticks,
+  changes or removes a task. The same goes for products and their notes.
 - **No file tools.** Nothing here can delete, move or uninstall files, change Elise's settings or
   touch her API key. The only things that can change are calendar events, and `elise_undo` reverts those.
 

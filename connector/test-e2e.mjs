@@ -102,7 +102,7 @@ async function main() {
     check("initialize", r.result?.serverInfo?.name === "elise", r);
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
     r = await request("tools/list", {});
-    check("tools/list: 9 tools", r.result?.tools?.length === 9, r);
+    check("tools/list: 10 tools", r.result?.tools?.length === 10, r);
 
     r = await call("elise_context");
     const ctx = textOf(r);
@@ -158,6 +158,9 @@ async function main() {
 
     r = await call("elise_projects");
     check("elise_projects: text mentions a task", good(r) && /task/i.test(textOf(r)), r);
+
+    r = await call("elise_products");
+    check("elise_products: answers about products", good(r) && /products/i.test(textOf(r)), r);
 
     r = await request("resources/list", {});
     check("unknown method: error -32601", r.error?.code === -32601, r);

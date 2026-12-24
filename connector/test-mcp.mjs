@@ -201,14 +201,14 @@ async function main() {
     r = await c.request("tools/list", {});
     const tools = r.result?.tools ?? [];
     const names = tools.map((t) => t.name);
-    const expected = ["elise_context", "elise_find_events", "elise_create_event", "elise_update_event", "elise_delete_event", "elise_briefing", "elise_free_time", "elise_projects", "elise_undo"];
-    check("tools/list: exactly the 9 tools", names.length === 9 && expected.every((n) => names.includes(n)), names);
+    const expected = ["elise_context", "elise_find_events", "elise_create_event", "elise_update_event", "elise_delete_event", "elise_briefing", "elise_free_time", "elise_projects", "elise_products", "elise_undo"];
+    check("tools/list: exactly the 10 tools", names.length === 10 && expected.every((n) => names.includes(n)), names);
     check(
       "tools/list: every tool has a title, a description and an object schema",
       tools.every((t) => t.title && t.description && t.inputSchema?.type === "object" && typeof t.inputSchema.properties === "object"),
     );
     const tool = (n) => tools.find((t) => t.name === n) ?? {};
-    const readTools = ["elise_context", "elise_find_events", "elise_briefing", "elise_free_time", "elise_projects"];
+    const readTools = ["elise_context", "elise_find_events", "elise_briefing", "elise_free_time", "elise_projects", "elise_products"];
     check("tools/list: read tools carry readOnlyHint", readTools.every((n) => tool(n).annotations?.readOnlyHint === true));
     check(
       "tools/list: change tools are not marked read only",
@@ -234,6 +234,7 @@ async function main() {
         "occurrence_start" in (tool("elise_delete_event").inputSchema?.properties ?? {}),
     );
     check("tools/list: projects says READ ONLY", /read only/i.test(tool("elise_projects").description ?? ""));
+    check("tools/list: products says READ ONLY", /read only/i.test(tool("elise_products").description ?? ""));
     check(
       "tools/list: briefing and free_time schemas",
       JSON.stringify(tool("elise_briefing").inputSchema?.properties?.period?.enum) === '["day","week"]' &&
@@ -332,7 +333,7 @@ async function main() {
     r = await c.call("elise_context", {});
     check("discovery file deleted: 'isn't running'", r.result?.isError === true && textOf(r) === NOT_RUNNING, r);
     r = await c.request("tools/list", {});
-    check("tools/list still works while Elise is closed", r.result?.tools?.length === 9, r);
+    check("tools/list still works while Elise is closed", r.result?.tools?.length === 10, r);
 
     // --- hygiene
     check("stdout carried protocol messages only", c.badLines.length === 0, c.badLines);

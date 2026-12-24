@@ -32,7 +32,7 @@ const INSTRUCTIONS =
   "Call elise_context first: it gives the current date and time, the next 15 days with their weekday names, " +
   "and the upcoming events with their ids. Never work out weekdays yourself and never invent event ids. " +
   "All times are local wall-clock time, YYYY-MM-DDTHH:MM:SS, with no time zone. " +
-  "Changes can be reverted with elise_undo. The task lists (elise_projects) are read only.";
+  "Changes can be reverted with elise_undo. The task lists (elise_projects) and products (elise_products) are read only.";
 
 // ---------- tool definitions ----------
 // The event schemas are the ones Elise's own command engine uses (src-tauri/src/llm.rs, tools()).
@@ -219,6 +219,21 @@ const TOOLS = [
       type: "object",
       properties: {
         name: { type: "string", description: "Part of a project name; leave out for all projects" },
+      },
+    },
+    annotations: READ,
+  },
+  {
+    name: "elise_products",
+    title: "Elise: products (read only)",
+    description:
+      "READ ONLY. The owner's products (things released or meant to be): name, tag (live / not ready) and the owner's " +
+      "free note. Without a name it lists all of them with the start of each note; with a name it gives that product's " +
+      "whole note. There is no tool to add, change or remove products, so do not offer to.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Part of a product name; leave out for all products" },
       },
     },
     annotations: READ,

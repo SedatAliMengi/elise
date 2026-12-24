@@ -15,13 +15,13 @@ Tauri 2 (Rust) + React/TS/Vite. Single user ("Enigma"), local only.
     `get_projects` is read only: commands never change the owner's task lists. Summary lines are built from real changes;
     for a briefing they are the agenda from `briefing.rs` (events, clashes, free time, computed locally).
   - `overlay.rs` overlay window modes Hidden / Compact (hover eye) / Expanded; geometry in physical px.
-  - `projects.rs` Projects view rules (project cards + task lists, Elise's own list = list id `elise`, the Normal Checklist above her = list id `normal`, tags `for_now` / `done`; groups + four columns saved at once by `projects_arrange`, ungrouping keeps the projects); UI in `src/projects/` (`arrange.ts` = where everything stands and what a drop does, pure logic; `ProductShelf` = products: tag `not_ready` / `live` + a free note, not visible to the connector or commands; `GroupFrame`, `ProjectsView`, `TaskList`, `Starfield`: canvas stars, no blur)
+  - `projects.rs` Projects view rules (project cards + task lists, Elise's own list = list id `elise`, the Normal Checklist above her = list id `normal`, tags `for_now` / `done`; groups + four columns saved at once by `projects_arrange`, ungrouping keeps the projects); UI in `src/projects/` (`arrange.ts` = where everything stands and what a drop does, pure logic; `ProductShelf` = products: tag `not_ready` / `live` + a free note, readable by the connector (own tool, read only) but not by Elise's commands; `GroupFrame`, `ProjectsView`, `TaskList`, `Starfield`: canvas stars, no blur)
   - Performance without the GPU: never animate inside a large filtered SVG; split moving parts into their own
     layers and animate only transform/opacity on the layer (see `SummonCircle.tsx`, and `Eye.tsx`: base / iris
     layers clipped by the eyelid via `clip-path: url(#…)` / top). Measure with a trace.
   - `connector.rs` the Claude connector's door: a hand-written HTTP server on 127.0.0.1 (random port + key in
     `%USERPROFILE%\.elise\connector.json`), `call()` runs the tools; the MCP program is `connector/elise-mcp.mjs` (Node, no
-    packages; tests `node connector/test-mcp.mjs`). **Rules: task lists are read only through it; no file, settings or
+    packages; tests `node connector/test-mcp.mjs`). **Rules: task lists and products are read only through it; no file, settings or
     API-key access; every input that feeds date maths is range-checked (`llm::sane_input`) because release builds abort on panic.**
   - `storage.rs` File sizes (Settings → Custom functions): read-only scan of the drives, games found via launchers.
     **Owner's rule (2026-11-26): Elise must never delete, move or uninstall anything.** Only "Show in folder".

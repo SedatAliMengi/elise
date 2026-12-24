@@ -197,6 +197,48 @@ pub fn set_product_note(db: &Db, id: &str, note: &str) -> Result<(), String> {
     db.product_set_note(id, &note)
 }
 
+/// How much of a note is shown when all products are listed.
+const NOTE_PREVIEW: usize = 300;
+
+/// The products as text for the connector (read only). All of them: tags and the start of
+/// each note. With `name` (part of a product's name, either way round): those, notes in full.
+/// Elise's own command engine does not get this; the owner opened it for Claude only.
+pub fn products_text(db: &Db, name: Option<&str>) -> Result<String, String> {
+    let q = name.map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty());
+    let products = db.products()?;
+    if products.is_empty() {
+        return Ok("There are no products yet.".into());
+    }
+    let live = products.iter().filter(|p| p.status == LIVE).count();
+    let mut lines = vec![format!("Products (read only), in the owner's order: {} in all, {live} live, {} not ready.", products.len(), products.len() - live)];
+    let mut found = false;
+    for p in &products {
+        let n = p.name.to_lowercase();
+        if q.as_ref().is_some_and(|q| !n.contains(q.as_str()) && !q.contains(n.as_str())) {
+            continue;
+        }
+        found = true;
+        lines.push(format!("Product \"{}\" ({})", p.name, if p.status == LIVE { "live" } else { "not ready" }));
+        let note = p.note.trim();
+        if note.is_empty() {
+            lines.push("  (no note)".into());
+            continue;
+        }
+        let cut = q.is_none() && note.chars().count() > NOTE_PREVIEW;
+        let shown: String = if cut { note.chars().take(NOTE_PREVIEW).collect() } else { note.to_string() };
+        lines.push("  Note:".into());
+        lines.extend(shown.lines().map(|l| format!("  | {l}")));
+        if cut {
+            lines.push("  (the note goes on; ask for this product by name to read all of it)".into());
+        }
+    }
+    if !found {
+        let names: Vec<&str> = products.iter().map(|p| p.name.as_str()).collect();
+        lines.push(format!("No product matches. Products: {}.", names.join(", ")));
+    }
+    Ok(lines.join("\n"))
+}
+
 /// What a project is called in the text lists: `active, in the group "Games"`.
 fn tag_of(p: &Project, group: Option<&str>) -> String {
     let tag = match p.status.as_deref() {
@@ -473,8 +515,16 @@ mod tests {
         set_product_note(&db, &a.id, &"\u{15f}".repeat(MAX_NOTE + 5)).unwrap();
         assert_eq!(db.products().unwrap()[1].note.chars().count(), MAX_NOTE);
 
-        // Claude and the planner don't see products or their notes.
+        // The task lists and Elise's own planner leave products out.
         assert!(!checklist_text(&db, None).unwrap().contains("Skill pack") && !planner_text(&db, None).unwrap().contains("Skill pack"));
+
+        // Claude's text: a long note is cut in the full list and whole when asked for by name.
+        let all = products_text(&db, None).unwrap();
+        assert!(all.contains("2 in all, 1 live, 1 not ready") && all.contains("Product \"Desktop app\" (not ready)\n  (no note)"), "{all}");
+        assert!(all.contains("the note goes on") && all.chars().count() < 1000, "{all}");
+        let one = products_text(&db, Some("SKILL")).unwrap();
+        assert!(one.matches('\u{15f}').count() == MAX_NOTE && !one.contains("Desktop app") && !one.contains("goes on"));
+        assert!(products_text(&db, Some("nope")).unwrap().contains("No product matches. Products: Desktop app, Skill pack 2."));
 
         db.product_remove(&a.id).unwrap();
         assert_eq!(db.products().unwrap().len(), 1);

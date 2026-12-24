@@ -61,7 +61,7 @@ export default function GroupFrame({ group, box, from, count, done, total, dim, 
       transition={{ ...MOVE, delay }}
     >
       <span className="pcard__node" />
-      <div className="pgroup__head" onPointerDown={(e) => !editing && onGrab(e)} onClick={() => !editing && onFold()} title={group.folded ? "Unfold (drag to move)" : "Fold (drag to move)"}>
+      <div className="pgroup__head" onPointerDown={(e) => !editing && onGrab(e)} onClick={() => !editing && onFold()} title={`${group.name}\n${group.folded ? "Unfold" : "Fold"} (drag to move)`}>
         <button
           className="pgroup__dot"
           onPointerDown={(e) => e.stopPropagation()}
@@ -90,7 +90,7 @@ export default function GroupFrame({ group, box, from, count, done, total, dim, 
             }}
           />
         ) : (
-          <span className="pgroup__name">{group.name}</span>
+          <span className={`pgroup__name ${group.name.length > 24 ? "long" : ""}`}>{group.name}</span>
         )}
         {!editing && (
           <span className="pgroup__tools" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
