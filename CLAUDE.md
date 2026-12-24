@@ -11,11 +11,11 @@ Tauri 2 (Rust) + React/TS/Vite. Single user ("Enigma"), local only.
   - `events.rs` create/edit/remove with scope (this / following / all) for repeating events.
   - `scheduler.rs` reminder thread: sleeps until next due (≤60 s), woken by `notify_changed`.
   - `llm.rs` command engine: Claude Messages API via raw reqwest, model `claude-haiku-4-5`, client tools
-    (create/update/delete/find_events, get_briefing, find_free_time, get_projects, ask_clarification).
-    `get_projects` is read only: commands never change the owner's task lists. Summary lines are built from real changes;
+    (create/update/delete/find_events, get_briefing, find_free_time, get_projects, get_products, ask_clarification).
+    `get_projects` / `get_products` are read only: commands never change the owner's task lists or products. Summary lines are built from real changes;
     for a briefing they are the agenda from `briefing.rs` (events, clashes, free time, computed locally).
   - `overlay.rs` overlay window modes Hidden / Compact (hover eye) / Expanded; geometry in physical px.
-  - `projects.rs` Projects view rules (project cards + task lists, Elise's own list = list id `elise`, the Normal Checklist above her = list id `normal`, tags `for_now` / `done`; groups + four columns saved at once by `projects_arrange`, ungrouping keeps the projects); UI in `src/projects/` (`arrange.ts` = where everything stands and what a drop does, pure logic; `ProductShelf` = products: tag `not_ready` / `live` + a free note, readable by the connector (own tool, read only) but not by Elise's commands; `GroupFrame`, `ProjectsView`, `TaskList`, `Starfield`: canvas stars, no blur)
+  - `projects.rs` Projects view rules (project cards + task lists, Elise's own list = list id `elise`, the Normal Checklist above her = list id `normal`, tags `for_now` / `done`; groups + four columns saved at once by `projects_arrange`, ungrouping keeps the projects); UI in `src/projects/` (`arrange.ts` = where everything stands and what a drop does, pure logic; `ProductShelf` = products: tag `not_ready` / `live` + a free note, readable (never changeable) by the connector and Elise's commands, each through a tool of its own; `GroupFrame`, `ProjectsView`, `TaskList`, `Starfield`: canvas stars, no blur)
   - Performance without the GPU: never animate inside a large filtered SVG; split moving parts into their own
     layers and animate only transform/opacity on the layer (see `SummonCircle.tsx`, and `Eye.tsx`: base / iris
     layers clipped by the eyelid via `clip-path: url(#…)` / top). Measure with a trace.

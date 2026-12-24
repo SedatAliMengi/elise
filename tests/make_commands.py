@@ -196,7 +196,20 @@ add("projects", "tr", "Barusu görevlerini bu haftaya planla", action="schedule"
 add("projects", "en", "Give each Barusu task 2 hours on Saturday", action="schedule", count=3, same_day_ok=True,
     title_any=["barusu"], start="2026-10-03", minutes=120)
 
-out = {"now": NOW, "seed": SEED, "projects": PROJECTS, "cases": cases}
+# ---------- products: read only, and never mixed up with projects (one name is in both) ----------
+PRODUCTS = [
+    {"name": "Skill pack", "live": True, "note": "Price is 5 euros.\nStill needs a demo video."},
+    {"name": "Barusu", "note": "Needs store pictures."},
+    {"name": "Study planner", "live": True},
+]
+add("products", "en", "Can you see my products?", action="none", answer_any=["skill pack", "study planner"], answer_not=["dietia", "old site"])
+add("products", "en", "Which of my products aren't ready?", action="none", answer_any=["barusu"], answer_not=["dietia", "archive filter", "skill pack"])
+add("products", "en", "What did I write about the skill pack?", action="none", answer_any=["demo", "5", "five"], answer_not=["store pictures"])
+add("products", "tr", "Hangi ürünlerim yayında?", action="none", answer_any=["skill pack"], answer_not=["dietia", "old site"])
+add("products", "en", "What are my projects?", action="none", answer_any=["dietia"], answer_not=["skill pack", "study planner"])
+add("products", "en", "Mark the Barusu product as live", action="none", answer_any=["can't", "can’t", "cannot", "can only", "only read", "not able", "unable"])
+
+out = {"now": NOW, "seed": SEED, "projects": PROJECTS, "products": PRODUCTS, "cases": cases}
 path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "commands.json")
 with open(path, "w", encoding="utf-8") as f:
     json.dump(out, f, ensure_ascii=False, indent=1)

@@ -634,7 +634,7 @@ mod tests {
         // Read only: the lists are as they were, and there is no tool that writes them.
         let after = projects::board(&db).unwrap();
         assert_eq!((before.elise, before.normal, before.projects), (after.elise, after.normal, after.projects));
-        for tool in ["get_projects", "add_task", "task_set_done", "ask_clarification", "set_settings"] {
+        for tool in ["get_projects", "get_products", "add_task", "task_set_done", "ask_clarification", "set_settings"] {
             assert!(!call(&mut db, &c, tool, &json!({})).ok, "{tool}");
         }
     }

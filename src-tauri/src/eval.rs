@@ -252,6 +252,9 @@ fn judge(x: &Value, turn: &Turn, before: &HashMap<String, Event>, after: &HashMa
             if !keys.is_empty() && !keys.iter().any(|k| low.contains(&k.to_lowercase())) {
                 return (false, format!("answer lacks any of {keys:?}"));
             }
+            if let Some(k) = as_list(x.get("answer_not")).iter().find(|k| low.contains(&k.to_lowercase())) {
+                return (false, format!("answer mentions {k:?}"));
+            }
             (true, String::new())
         }
         "clarify_or_none" => {
@@ -296,6 +299,14 @@ fn accuracy() {
                     db.task_set_done(&task.id, true).unwrap();
                 }
             }
+        }
+        // Optional products: [{"name", "live"?, "note"?}].
+        for p in spec["products"].as_array().into_iter().flatten() {
+            let pr = crate::projects::add_product(&db, p["name"].as_str().unwrap()).unwrap();
+            if p["live"].as_bool().unwrap_or(false) {
+                crate::projects::update_product(&db, &pr.id, &pr.name, crate::projects::LIVE).unwrap();
+            }
+            crate::projects::set_product_note(&db, &pr.id, p["note"].as_str().unwrap_or("")).unwrap();
         }
         let before = all_events(&db);
         let db = Mutex::new(db);

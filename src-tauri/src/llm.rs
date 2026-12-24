@@ -86,6 +86,12 @@ otherwise the next 7 days. Skip done tasks and tasks that already have an upcomi
 projects tagged fully finished unless the user names them. Several projects at once: alternate between them. If not \
 everything fits, plan what fits and say how many are left. Don't ask first; confirm in one sentence (how many blocks, \
 which days).
+- Products are something else than projects: things the owner has released or wants to, each tagged live or not \
+ready, with a free note and no tasks. \"Which products aren't ready?\", \"can you see my products?\", \"what did I write \
+about the skill pack?\", \"hangi ürünlerim yayında?\": call get_products and answer from it. When the user says \
+product, never answer with projects, and the other way round, even when one has the same name in both. Name the \
+products and tags in a sentence or two; tell what a note says only when asked about it. You can read products but \
+never change them: say so when asked to.
 - Everything you write is read aloud: plain sentences only. Never use markdown, asterisks, bullets, dashes as \
 separators, headings or emoji. Say time ranges as \"from 3 to 4 PM\".
 - After making changes, reply with a very short confirmation (a few words). Never ask for confirmation first."
@@ -197,6 +203,16 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": {
                     "name": {"type": "string", "description": "Part of a project name; leave out for all projects"}
+                }
+            }
+        },
+        {
+            "name": "get_products",
+            "description": "Read the owner's products: name, tag (live / not ready) and the owner's note. Not the projects. Read only.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Part of a product name, to get its whole note; leave out for all products"}
                 }
             }
         },
@@ -601,6 +617,7 @@ pub(crate) fn exec_tool(
             }
         }
         "get_projects" => Ok(ToolOutcome::Result(crate::projects::planner_text(db, str_field("name").as_deref())?)),
+        "get_products" => Ok(ToolOutcome::Result(crate::projects::products_text(db, str_field("name").as_deref())?)),
         "ask_clarification" => Ok(ToolOutcome::Clarify(str_field("question").unwrap_or_else(|| "Could you say that differently?".into()))),
         other => Err(format!("Unknown tool {other}")),
     }

@@ -104,6 +104,21 @@
    ]
   }
  ],
+ "products": [
+  {
+   "name": "Skill pack",
+   "live": true,
+   "note": "Price is 5 euros.\nStill needs a demo video."
+  },
+  {
+   "name": "Barusu",
+   "note": "Needs store pictures."
+  },
+  {
+   "name": "Study planner",
+   "live": true
+  }
+ ],
  "cases": [
   {
    "id": 1,
@@ -1751,6 +1766,107 @@
     ],
     "start": "2026-10-03",
     "minutes": 120
+   }
+  },
+  {
+   "id": 121,
+   "category": "products",
+   "lang": "en",
+   "text": "Can you see my products?",
+   "expect": {
+    "action": "none",
+    "answer_any": [
+     "skill pack",
+     "study planner"
+    ],
+    "answer_not": [
+     "dietia",
+     "old site"
+    ]
+   }
+  },
+  {
+   "id": 122,
+   "category": "products",
+   "lang": "en",
+   "text": "Which of my products aren't ready?",
+   "expect": {
+    "action": "none",
+    "answer_any": [
+     "barusu"
+    ],
+    "answer_not": [
+     "dietia",
+     "archive filter",
+     "skill pack"
+    ]
+   }
+  },
+  {
+   "id": 123,
+   "category": "products",
+   "lang": "en",
+   "text": "What did I write about the skill pack?",
+   "expect": {
+    "action": "none",
+    "answer_any": [
+     "demo",
+     "5",
+     "five"
+    ],
+    "answer_not": [
+     "store pictures"
+    ]
+   }
+  },
+  {
+   "id": 124,
+   "category": "products",
+   "lang": "tr",
+   "text": "Hangi ürünlerim yayında?",
+   "expect": {
+    "action": "none",
+    "answer_any": [
+     "skill pack"
+    ],
+    "answer_not": [
+     "dietia",
+     "old site"
+    ]
+   }
+  },
+  {
+   "id": 125,
+   "category": "products",
+   "lang": "en",
+   "text": "What are my projects?",
+   "expect": {
+    "action": "none",
+    "answer_any": [
+     "dietia"
+    ],
+    "answer_not": [
+     "skill pack",
+     "study planner"
+    ]
+   }
+  },
+  {
+   "id": 126,
+   "category": "products",
+   "lang": "en",
+   "text": "Mark the Barusu product as live",
+   "expect": {
+    "action": "none",
+    "answer_any": [
+     "can't",
+     "can’t",
+     "cannot",
+     "can only",
+     "only read",
+     "not able",
+     "unable"
+    ]
    }
   }
  ]

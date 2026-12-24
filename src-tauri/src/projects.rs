@@ -200,9 +200,9 @@ pub fn set_product_note(db: &Db, id: &str, note: &str) -> Result<(), String> {
 /// How much of a note is shown when all products are listed.
 const NOTE_PREVIEW: usize = 300;
 
-/// The products as text for the connector (read only). All of them: tags and the start of
+/// The products as text for the connector and the command engine (read only). All of them: tags and the start of
 /// each note. With `name` (part of a product's name, either way round): those, notes in full.
-/// Elise's own command engine does not get this; the owner opened it for Claude only.
+/// Kept apart from the task lists: a product and a project may share a name.
 pub fn products_text(db: &Db, name: Option<&str>) -> Result<String, String> {
     let q = name.map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty());
     let products = db.products()?;
@@ -515,7 +515,7 @@ mod tests {
         set_product_note(&db, &a.id, &"\u{15f}".repeat(MAX_NOTE + 5)).unwrap();
         assert_eq!(db.products().unwrap()[1].note.chars().count(), MAX_NOTE);
 
-        // The task lists and Elise's own planner leave products out.
+        // The task lists leave products out: they have a text of their own.
         assert!(!checklist_text(&db, None).unwrap().contains("Skill pack") && !planner_text(&db, None).unwrap().contains("Skill pack"));
 
         // Claude's text: a long note is cut in the full list and whole when asked for by name.
