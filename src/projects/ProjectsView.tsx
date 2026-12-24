@@ -4,9 +4,10 @@ import Eye from "../components/Eye";
 import { ASPECT } from "../components/eyeArt";
 import { api, ELISE_LIST, NORMAL_LIST } from "../lib/api";
 import { tint, useNihil } from "../lib/mode";
-import type { EyeState, Project, ProjectGroup, ProjectsBoard, ProjectStatus, ProjectTask } from "../lib/types";
+import type { EyeState, Product, Project, ProjectGroup, ProjectsBoard, ProjectStatus, ProjectTask } from "../lib/types";
 import { columnAt, columnsOf, dissolve, drop, GROUP_HEAD, layoutOf, sameTarget, targetAt, withColumns, type Box, type Dragged, type Target } from "./arrange";
 import GroupFrame from "./GroupFrame";
+import ProductShelf, { type ProductActions } from "./ProductShelf";
 import Starfield from "./Starfield";
 import TaskList, { type TaskActions } from "./TaskList";
 import "./projects.css";
@@ -21,6 +22,7 @@ import "./projects.css";
  *
  * Cards stand in columns beside her. Drag one to move it; drop it on another
  * and the two become a group. Where things stand is worked out in arrange.ts.
+ * Below them, the products (ProductShelf.tsx).
  */
 
 const EASE = [0.22, 1, 0.36, 1] as const;
@@ -61,7 +63,9 @@ export default function ProjectsView({ onClose, onError }: Props) {
   const nihil = useNihil();
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [board, setBoard] = useState<ProjectsBoard | null>(null);
-  /** The open list: a project id, ELISE_LIST, NORMAL_LIST, or nothing. */
+  const boardRef = useRef(board);
+  boardRef.current = board;
+  /** What is open: a project's or product's id, ELISE_LIST, NORMAL_LIST, or nothing. */
   const [open, setOpen] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const [adding, setAdding] = useState<"project" | "group" | null>(null);
@@ -205,6 +209,40 @@ export default function ProjectsView({ onClose, onError }: Props) {
     setBoard((b) => b && { ...b, projects: b.projects.filter((x) => x.id !== p.id) });
     run(api.projectRemove(p.id));
   };
+
+  // ----- products -----
+  const productActions = useMemo<ProductActions>(() => {
+    const change = (id: string, patch: Partial<Product>) => setBoard((b) => b && { ...b, products: b.products.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
+    return {
+      add: (name) =>
+        run(
+          api.productAdd(name).then((p) => {
+            setBoard((b) => b && { ...b, products: [...b.products, p] });
+            setOpen(p.id);
+          }),
+        ),
+      update: (id, patch) => {
+        const p = boardRef.current?.products.find((x) => x.id === id);
+        if (!p) return;
+        const next = { ...p, ...patch };
+        change(id, patch);
+        run(api.productUpdate(id, next.name, next.status));
+      },
+      setNote: (id, note) => {
+        change(id, { note });
+        run(api.productSetNote(id, note));
+      },
+      remove: (id) => {
+        setOpen(null);
+        setBoard((b) => b && { ...b, products: b.products.filter((p) => p.id !== id) });
+        run(api.productRemove(id));
+      },
+      reorder: (ids, commit) => {
+        setBoard((b) => b && { ...b, products: ids.flatMap((id) => b.products.find((p) => p.id === id) ?? []) });
+        if (commit) run(api.productsReorder(ids));
+      },
+    };
+  }, [run]);
 
   // ----- groups -----
   const updateGroup = (g: ProjectGroup, patch: Partial<Pick<ProjectGroup, "name" | "color" | "folded">>) => {
@@ -612,7 +650,17 @@ export default function ProjectsView({ onClose, onError }: Props) {
         )}
       </div>
 
-      <div className="projects__hint">{drag ? (target?.kind === "merge" ? "Let go to group these two" : target?.kind === "group" ? "Let go to put it in this group" : "Drop it beside a card to move it, or on a card to group them · Esc cancels") : open ? "Esc closes the list" : "Press a card to open its list · drag it to move it · drop it on another to group them"}</div>
+      {board && (
+        <ProductShelf
+          products={board.products}
+          actions={productActions}
+          openId={board.products.some((p) => p.id === open) ? open : null}
+          dim={open !== null && !board.products.some((p) => p.id === open)}
+          onOpen={setOpen}
+        />
+      )}
+
+      <div className="projects__hint">{drag ? (target?.kind === "merge" ? "Let go to group these two" : target?.kind === "group" ? "Let go to put it in this group" : "Drop it beside a card to move it, or on a card to group them · Esc cancels") : open ? "Esc closes it" : "Press a card to open its list · drag it to move it · drop it on another to group them"}</div>
     </motion.div>
   );
 }

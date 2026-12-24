@@ -72,6 +72,11 @@
     ["Harbour", "Biology info model", "Quarry", "Tide", "A phone game with a friend"].forEach((n, i) => BOARD.projects.push(pj("m" + i, n, ["#5b6cff", "#22b8cf", "#f2a93b"][i % 3], [["First step", false], ["A much longer task that explains itself at length, wraps over several lines in the list and has to stay readable while the card is open", false]])));
   }
   BOARD.groups ||= [];
+  BOARD.products ||= [
+    { id: "pr1", name: "Calendar skill", status: "live", note: "Listed on the shop.\nIdeas: a demo picture, a shorter title." },
+    { id: "pr2", name: "Lighthouse app", status: "not_ready", note: "" },
+    { id: "pr3", name: "Photo checker", status: "not_ready", note: "Needs a setup guide." },
+  ];
   BOARD.projects.forEach((p, i) => { p.groupId ??= null; p.col ??= null; p.position ??= i + 1; });
   if (!BOARD.normal) BOARD.normal = [["n1", "Buy groceries", false], ["n2", "Call the bank", true], ["n3", "Clean the desk", false]].map(([id, text, done]) => ({ id, projectId: "normal", text, done }));
   const saveBoard = () => { try { localStorage.setItem("elise-preview-board", JSON.stringify(BOARD)); } catch {} };
@@ -197,6 +202,11 @@
           BOARD.projects.forEach((p) => { if (p.groupId === args.id) { p.groupId = null; p.col = g.col; } });
           BOARD.groups = BOARD.groups.filter((x) => x !== g); saveBoard(); return null;
         }
+        case "product_add": { const p = { id: uid(), name: args.name, status: "not_ready", note: "" }; BOARD.products.push(p); saveBoard(); return { ...p }; }
+        case "product_update": Object.assign(BOARD.products.find((p) => p.id === args.id), { name: args.name, status: args.status }); saveBoard(); return null;
+        case "product_set_note": { const p = BOARD.products.find((p) => p.id === args.id); if (p) p.note = args.note; saveBoard(); return null; }
+        case "product_remove": BOARD.products = BOARD.products.filter((p) => p.id !== args.id); saveBoard(); return null;
+        case "products_reorder": BOARD.products = args.ids.map((id) => BOARD.products.find((p) => p.id === id)).filter(Boolean); saveBoard(); return null;
         case "task_add": { const t = tk(args.projectId, args.text); listOf(args.projectId).push(t); saveBoard(); return { ...t }; }
         case "task_set_done": { const [, t] = findTask(args.id); if (t) t.done = args.done; saveBoard(); return null; }
         case "task_set_text": { const [, t] = findTask(args.id); if (t) t.text = args.text; saveBoard(); return null; }

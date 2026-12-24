@@ -7,6 +7,8 @@ import type {
   OverlayMode,
   ChecklistItem,
   ChecklistView,
+  Product,
+  ProductStatus,
   Project,
   ProjectEntry,
   ProjectGroup,
@@ -80,6 +82,11 @@ export const api = {
   projectGroupUpdate: (id: string, name: string, color: string, folded: boolean) => invoke<void>("project_group_update", { id, name, color, folded }),
   /** Dissolves the group; its projects stay. */
   projectGroupRemove: (id: string) => invoke<void>("project_group_remove", { id }),
+  productAdd: (name: string) => invoke<Product>("product_add", { name }),
+  productUpdate: (id: string, name: string, status: ProductStatus) => invoke<void>("product_update", { id, name, status }),
+  productSetNote: (id: string, note: string) => invoke<void>("product_set_note", { id, note }),
+  productRemove: (id: string) => invoke<void>("product_remove", { id }),
+  productsReorder: (ids: string[]) => invoke<void>("products_reorder", { ids }),
   /** `projectId` is a project's id, ELISE_LIST for her own list, or NORMAL_LIST for the Normal Checklist. */
   taskAdd: (projectId: string, text: string) => invoke<ProjectTask>("task_add", { projectId, text }),
   taskSetDone: (id: string, done: boolean) => invoke<void>("task_set_done", { id, done }),

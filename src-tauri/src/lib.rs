@@ -497,6 +497,31 @@ fn project_group_remove(state: tauri::State<AppState>, id: String) -> CmdResult<
 }
 
 #[tauri::command]
+fn product_add(state: tauri::State<AppState>, name: String) -> CmdResult<projects::Product> {
+    projects::add_product(&state.db.lock().unwrap(), &name)
+}
+
+#[tauri::command]
+fn product_update(state: tauri::State<AppState>, id: String, name: String, status: String) -> CmdResult<()> {
+    projects::update_product(&state.db.lock().unwrap(), &id, &name, &status)
+}
+
+#[tauri::command]
+fn product_set_note(state: tauri::State<AppState>, id: String, note: String) -> CmdResult<()> {
+    projects::set_product_note(&state.db.lock().unwrap(), &id, &note)
+}
+
+#[tauri::command]
+fn product_remove(state: tauri::State<AppState>, id: String) -> CmdResult<()> {
+    state.db.lock().unwrap().product_remove(&id)
+}
+
+#[tauri::command]
+fn products_reorder(state: tauri::State<AppState>, ids: Vec<String>) -> CmdResult<()> {
+    state.db.lock().unwrap().products_reorder(&ids)
+}
+
+#[tauri::command]
 fn task_add(state: tauri::State<AppState>, project_id: String, text: String) -> CmdResult<projects::ProjectTask> {
     projects::add_task(&state.db.lock().unwrap(), &project_id, &text)
 }
@@ -757,6 +782,11 @@ pub fn run() {
             project_group_add,
             project_group_update,
             project_group_remove,
+            product_add,
+            product_update,
+            product_set_note,
+            product_remove,
+            products_reorder,
             task_add,
             task_set_done,
             task_set_text,

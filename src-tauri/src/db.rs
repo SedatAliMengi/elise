@@ -8,7 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::checklist::ChecklistItem;
 use crate::model::{Change, Event, Reminder};
-use crate::projects::{Entry, Project, ProjectGroup, ProjectTask};
+use crate::projects::{Entry, Product, Project, ProjectGroup, ProjectTask};
 
 pub type DbResult<T> = Result<T, String>;
 
@@ -104,6 +104,14 @@ impl Db {
                 color TEXT NOT NULL,
                 folded INTEGER NOT NULL DEFAULT 0,
                 col INTEGER,
+                position INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS products (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                status TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
                 position INTEGER NOT NULL,
                 created_at TEXT NOT NULL
             );
@@ -621,6 +629,53 @@ impl Db {
         let tx = self.conn.unchecked_transaction().map_err(e)?;
         tx.execute("DELETE FROM project_tasks WHERE project_id = ?1", [id]).map_err(e)?;
         tx.execute("DELETE FROM projects WHERE id = ?1", [id]).map_err(e)?;
+        tx.commit().map_err(e)
+    }
+
+    // ---------- products ----------
+
+    pub fn products(&self) -> DbResult<Vec<Product>> {
+        let mut stmt = self.conn.prepare_cached("SELECT id, name, status, note FROM products ORDER BY position, created_at").map_err(e)?;
+        let rows = stmt
+            .query_map([], |r| Ok(Product { id: r.get(0)?, name: r.get(1)?, status: r.get(2)?, note: r.get(3)? }))
+            .map_err(e)?;
+        rows.collect::<Result<_, _>>().map_err(e)
+    }
+
+    pub fn product_add(&self, name: &str, status: &str) -> DbResult<Product> {
+        let id = uuid::Uuid::new_v4().to_string();
+        self.conn
+            .execute(
+                "INSERT INTO products (id, name, status, position, created_at)
+                 VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(position), 0) + 1 FROM products), ?4)",
+                params![id, name, status, now()],
+            )
+            .map_err(e)?;
+        Ok(Product { id, name: name.to_string(), status: status.to_string(), note: String::new() })
+    }
+
+    pub fn product_update(&self, id: &str, name: &str, status: &str) -> DbResult<()> {
+        self.conn.execute("UPDATE products SET name = ?2, status = ?3 WHERE id = ?1", params![id, name, status]).map_err(e)?;
+        Ok(())
+    }
+
+    pub fn product_set_note(&self, id: &str, note: &str) -> DbResult<()> {
+        self.conn.execute("UPDATE products SET note = ?2 WHERE id = ?1", params![id, note]).map_err(e)?;
+        Ok(())
+    }
+
+    pub fn product_remove(&self, id: &str) -> DbResult<()> {
+        self.conn.execute("DELETE FROM products WHERE id = ?1", [id]).map_err(e)?;
+        Ok(())
+    }
+
+    /// Ids that don't exist are ignored; products not mentioned come after the others.
+    pub fn products_reorder(&self, ids: &[String]) -> DbResult<()> {
+        let tx = self.conn.unchecked_transaction().map_err(e)?;
+        tx.execute("UPDATE products SET position = position + ?1", params![ids.len() as i64 + 1]).map_err(e)?;
+        for (i, id) in ids.iter().enumerate() {
+            tx.execute("UPDATE products SET position = ?2 WHERE id = ?1", params![id, i as i64 + 1]).map_err(e)?;
+        }
         tx.commit().map_err(e)
     }
 

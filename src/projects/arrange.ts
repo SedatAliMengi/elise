@@ -166,7 +166,7 @@ export function layoutOf(cols: Columns, folded: Set<string>, w: number, h: numbe
       ];
 
   const top = 20;
-  const room = h - top - 40;
+  const room = h - top - 18;
   const sizes = (head: number) => {
     const gap = head > 40 ? 16 : 12;
     const height = (e: ProjectEntry) =>

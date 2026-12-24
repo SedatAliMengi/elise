@@ -162,6 +162,16 @@ export interface ProjectEntry {
   items: string[];
 }
 
+export type ProductStatus = "not_ready" | "live";
+
+/** Something made to be sold or released: a name, one of two tags, and a free note. */
+export interface Product {
+  id: string;
+  name: string;
+  status: ProductStatus;
+  note: string;
+}
+
 /** The Projects view: Elise's own list in the middle, the projects around her. */
 export interface ProjectsBoard {
   elise: ProjectTask[];
@@ -169,6 +179,7 @@ export interface ProjectsBoard {
   normal: ProjectTask[];
   projects: Project[];
   groups: ProjectGroup[];
+  products: Product[];
 }
 
 // ---------- File sizes (Settings → Custom functions) ----------

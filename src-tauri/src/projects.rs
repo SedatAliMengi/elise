@@ -4,6 +4,7 @@
 //! above her sits the owner's everyday to-do list, [`NORMAL_LIST`] ("Normal Checklist").
 //! The owner drags the cards into [`COLUMNS`] columns (two on each side of her) and
 //! can put projects into named groups. Dissolving a group never removes a project.
+//! Below them stand the products: a name, a tag ([`NOT_READY`] / [`LIVE`]) and a free note.
 
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +18,11 @@ pub const MAX_PROJECTS: usize = 24;
 pub const MAX_GROUPS: usize = 8;
 /// 0 = far left, 1 = left of Elise, 2 = right of Elise, 3 = far right.
 pub const COLUMNS: usize = 4;
+pub const MAX_PRODUCTS: usize = 24;
+/// A product's tag: always one of the two, "Not Ready" to begin with.
+pub const NOT_READY: &str = "not_ready";
+pub const LIVE: &str = "live";
+const MAX_NOTE: usize = 20_000;
 const MAX_NAME: usize = 40;
 const MAX_TEXT: usize = 300;
 /// Tag: "Finished for now".
@@ -63,6 +69,17 @@ pub struct ProjectGroup {
     pub position: i64,
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Product {
+    pub id: String,
+    pub name: String,
+    /// [`NOT_READY`] or [`LIVE`].
+    pub status: String,
+    /// Whatever the owner writes about it.
+    pub note: String,
+}
+
 /// One thing in a column: a project, or a group with its projects in order.
 #[derive(Deserialize, Clone, Debug)]
 pub struct Entry {
@@ -80,6 +97,7 @@ pub struct ProjectsBoard {
     pub normal: Vec<ProjectTask>,
     pub projects: Vec<Project>,
     pub groups: Vec<ProjectGroup>,
+    pub products: Vec<Product>,
 }
 
 fn clean(text: &str, max: usize, empty: &str) -> Result<String, String> {
@@ -103,7 +121,7 @@ fn check_list(db: &Db, list: &str) -> Result<(), String> {
 }
 
 pub fn board(db: &Db) -> Result<ProjectsBoard, String> {
-    Ok(ProjectsBoard { elise: db.project_tasks(ELISE_LIST)?, normal: db.project_tasks(NORMAL_LIST)?, projects: db.projects()?, groups: db.project_groups()? })
+    Ok(ProjectsBoard { elise: db.project_tasks(ELISE_LIST)?, normal: db.project_tasks(NORMAL_LIST)?, projects: db.projects()?, groups: db.project_groups()?, products: db.products()? })
 }
 
 pub fn add_project(db: &Db, name: &str) -> Result<Project, String> {
@@ -155,6 +173,28 @@ pub fn arrange(db: &Db, columns: &[Vec<Entry>]) -> Result<(), String> {
         return Err("The columns don't add up.".into());
     }
     db.projects_arrange(columns)
+}
+
+pub fn add_product(db: &Db, name: &str) -> Result<Product, String> {
+    let name = clean(name, MAX_NAME, "Give the product a name.")?;
+    if db.products()?.len() >= MAX_PRODUCTS {
+        return Err(format!("At most {MAX_PRODUCTS} products."));
+    }
+    db.product_add(&name, NOT_READY)
+}
+
+pub fn update_product(db: &Db, id: &str, name: &str, status: &str) -> Result<(), String> {
+    let name = clean(name, MAX_NAME, "Give the product a name.")?;
+    if status != NOT_READY && status != LIVE {
+        return Err("Unknown tag.".into());
+    }
+    db.product_update(id, &name, status)
+}
+
+/// The note is kept exactly as written (line breaks, spaces, or empty).
+pub fn set_product_note(db: &Db, id: &str, note: &str) -> Result<(), String> {
+    let note: String = note.chars().take(MAX_NOTE).collect();
+    db.product_set_note(id, &note)
 }
 
 /// What a project is called in the text lists: `active, in the group "Games"`.
@@ -410,6 +450,38 @@ mod tests {
         assert!(v.groups.is_empty());
         assert_eq!(v.projects.iter().map(|p| (p.name.as_str(), p.col)).collect::<Vec<_>>(), [("Dune", Some(0)), ("Cedar", Some(1)), ("Birch", Some(1)), ("Atlas", Some(2))]);
         assert_eq!(texts(&v.projects[2].tasks), ["keep me"]);
+    }
+
+    #[test]
+    fn products_with_tags_and_notes() {
+        let db = Db::memory().unwrap();
+        let a = add_product(&db, "  Skill pack ").unwrap();
+        let b = add_product(&db, "Desktop app").unwrap();
+        assert_eq!((a.name.as_str(), a.status.as_str(), a.note.as_str()), ("Skill pack", NOT_READY, ""));
+        assert!(add_product(&db, " ").is_err());
+
+        update_product(&db, &a.id, "Skill pack 2", LIVE).unwrap();
+        assert!(update_product(&db, &a.id, "x", "done").is_err());
+        assert!(update_product(&db, &a.id, " ", LIVE).is_err());
+        let note = "Price: 5\n\n  - ask for a demo, \u{131}\u{15f}\u{11f} 'quotes' \n";
+        set_product_note(&db, &a.id, note).unwrap();
+        db.products_reorder(&[b.id.clone(), "ghost".into(), a.id.clone()]).unwrap();
+
+        let v = board(&db).unwrap().products;
+        assert_eq!(v.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Desktop app", "Skill pack 2"]);
+        assert_eq!((v[1].status.as_str(), v[1].note.as_str()), (LIVE, note));
+        set_product_note(&db, &a.id, &"\u{15f}".repeat(MAX_NOTE + 5)).unwrap();
+        assert_eq!(db.products().unwrap()[1].note.chars().count(), MAX_NOTE);
+
+        // Claude and the planner don't see products or their notes.
+        assert!(!checklist_text(&db, None).unwrap().contains("Skill pack") && !planner_text(&db, None).unwrap().contains("Skill pack"));
+
+        db.product_remove(&a.id).unwrap();
+        assert_eq!(db.products().unwrap().len(), 1);
+        for i in 1..MAX_PRODUCTS {
+            add_product(&db, &format!("P{i}")).unwrap();
+        }
+        assert!(add_product(&db, "one too many").is_err());
     }
 
     #[test]
