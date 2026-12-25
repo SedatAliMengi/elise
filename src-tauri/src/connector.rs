@@ -278,7 +278,7 @@ pub fn discovery_path() -> PathBuf {
 
 /// 32 random bytes as 64 lowercase hex characters. A v4 uuid has 6 fixed bits
 /// (in bytes 6 and 8), so only its 14 fully random bytes are used.
-fn new_token() -> String {
+pub(crate) fn new_token() -> String {
     let mut bytes = Vec::with_capacity(42);
     while bytes.len() < 32 {
         let u = uuid::Uuid::new_v4();
@@ -288,7 +288,7 @@ fn new_token() -> String {
 }
 
 /// Compares without stopping at the first difference.
-fn same(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
     let mut diff = a.len() ^ b.len();
     for i in 0..a.len().max(b.len()) {
         diff |= (a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0)) as usize;
@@ -306,29 +306,29 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 /// The request line and headers may not be longer than this.
 const MAX_HEAD: usize = 8 * 1024;
 /// A client that sends or reads nothing for this long is dropped.
-const IO_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const IO_TIMEOUT: Duration = Duration::from_secs(5);
 /// More connections than this at once are refused (the MCP program uses one).
 const MAX_CONNS: usize = 16;
 
-struct Head {
-    method: String,
-    path: String,
+pub(crate) struct Head {
+    pub(crate) method: String,
+    pub(crate) path: String,
     headers: Vec<(String, String)>,
     /// Body bytes that arrived in the same read as the head.
-    rest: Vec<u8>,
+    pub(crate) rest: Vec<u8>,
 }
 
 impl Head {
-    fn get(&self, name: &str) -> Option<&str> {
+    pub(crate) fn get(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
     }
-    fn count(&self, name: &str) -> usize {
+    pub(crate) fn count(&self, name: &str) -> usize {
         self.headers.iter().filter(|(k, _)| k == name).count()
     }
 }
 
 /// Reads up to the blank line. None: too long, malformed, or the client stalled.
-fn read_head(s: &mut TcpStream) -> Option<Head> {
+pub(crate) fn read_head(s: &mut TcpStream) -> Option<Head> {
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 1024];
     let end = loop {

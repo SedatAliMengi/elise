@@ -23,6 +23,10 @@ Tauri 2 (Rust) + React/TS/Vite. Single user ("Enigma"), local only.
     `%USERPROFILE%\.elise\connector.json`), `call()` runs the tools; the MCP program is `connector/elise-mcp.mjs` (Node, no
     packages; tests `node connector/test-mcp.mjs`). **Rules: task lists and products are read only through it; no file, settings or
     API-key access; every input that feeds date maths is range-checked (`llm::sane_input`) because release builds abort on panic.**
+  - `phone.rs` the phone's door (tests in `phone_tests.rs`): serves the page built from `phone/` (into `dist/phone`) and runs an
+    allow-list of commands (`call()`) on 127.0.0.1:14780 only. Off by default, one phone paired by code (`phone.json`), switch in
+    Settings → Phone. **Separate from the connector:** the owner is tapping, so task lists and products can be changed; removing
+    projects/products, files, settings, the API key and **typed/spoken commands** stay on the laptop (owner's choice, 2026-12-25: the phone is for the calendar and projects). Every date from the phone goes through `sane_event` / `sane_range`.
   - `storage.rs` File sizes (Settings → Custom functions): read-only scan of the drives, games found via launchers.
     **Owner's rule (2026-11-26): Elise must never delete, move or uninstall anything.** Only "Show in folder".
   - `ics.rs` calendar file import/export (Settings, folded at the bottom on purpose; one-time copy, not a sync).
@@ -32,6 +36,12 @@ Tauri 2 (Rust) + React/TS/Vite. Single user ("Enigma"), local only.
     and the year-end prompt (Dec 31 from the default reminder time, once per year via `meta` table; missed → first week of Jan).
   - `tray.rs`, `settings.rs` (JSON settings + API key in Windows Credential Manager via `keyring`).
   - `lib.rs` AppState, Tauri commands, setup.
+- `phone/` — the phone version (README there): its own page, reusing the eye, `EventEditor` and colours from `src/`. Changing those changes the phone too.
+  Try it with `npm run phone` (made-up data, code 123456) or `preview_start` name `elise-phone`.
+  **`phone/android/` = the Android app** (`com.enigma.elise.phone`): the same page packed in a small WebView app, built without Gradle: `npm run build:phone`,
+  then `node phone/android/build.mjs` → `installer/Elise-phone.apk`; install with `adb install -r`. The app carries the page's requests to the door (`Laptop.java`:
+  private link if on, else the cable; **the owner said no to Tailscale**, 2026-12-25: next idea is the home Wi-Fi, proposed, not approved). `phone/src/offline.ts`: last-seen copy to read, and ideas + product notes that wait for the laptop; nothing else is queued.
+  The laptop's private address goes in `phone/android/laptop.txt` (git-ignored). A page change needs a new app too, not only a new Elise.
 - `src/` — `main.tsx` routes `?window=overlay` to `overlay/OverlayApp`, else `calendar/CalendarApp`.
   - `components/Eye.tsx` the eye (SVG + motion); states appearing/idle/listening/thinking/speaking/error/vanishing/closed.
     The design itself (the "model") lives in `components/eyeArt.ts`: outlines traced from the owner's art, the detailed surfaces
@@ -50,7 +60,7 @@ Tauri 2 (Rust) + React/TS/Vite. Single user ("Enigma"), local only.
 
 ## Verify
 - Rust: `cd src-tauri && cargo test` (recurrence, reminders, undo, scoped edits, scheduler)
-- TS: `npx tsc --noEmit`
+- TS: `npx tsc --noEmit` · phone page: `npm run build:phone`
 - Run: `npm run tauri dev` (quit the installed Elise first: single instance) · Build installer: `npm run tauri build`
   then copy `src-tauri/target/release/bundle/nsis/*.exe` to `installer/` and delete `src-tauri/target` (user wants the folder lean).
 - **Never run the installer (or the installed app) from Claude.** Claude Desktop is an MSIX app: anything it

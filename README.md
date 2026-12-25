@@ -27,6 +27,10 @@ Elise lives in the Windows tray. Say her name or press <kbd>Ctrl</kbd>+<kbd>Alt<
 
 <sub>Screenshots use made-up sample data, rendered from the real UI by `npm run screenshots`.</sub>
 
+### On your phone
+
+A small Android app opens the Elise running on your PC: see and edit the calendar, projects and products. Without the PC it shows what it last saw, and keeps new ideas and product notes to send later. For now it connects over a USB cable. See [phone/README.md](phone/README.md).
+
 ## How it works
 
 ```mermaid
@@ -119,7 +123,7 @@ The skill is a separate product: its code isn't in this repository, and the Wind
 - **The accuracy test is single-turn.** It doesn't play through clarification follow-ups, and the set was also used to guide the prompt changes.
 - **Windows-only**, and the overlay can't draw over exclusive-fullscreen games (borderless is fine).
 - **Software rendering.** WebView2 runs with `--disable-gpu`, because FPS-overlay tools (RivaTuner/Afterburner, game overlays) inject into its GPU process and crash it. It costs about 1.7% CPU while the calendar window is open, and 0 when it's in the tray.
-- **No sync in the app.** It's one PC, by design for now. Live Google Calendar sync exists in the Elise Calendar skill (above); bringing it into the app, plus a phone companion, is next.
+- **No sync in the app.** It's one PC, by design for now. Live Google Calendar sync exists in the Elise Calendar skill (above); bringing it into the app is next.
 
 ## License
 

@@ -7,6 +7,7 @@ mod ics;
 mod llm;
 mod model;
 mod overlay;
+mod phone;
 mod projects;
 mod recur;
 mod scheduler;
@@ -24,7 +25,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::mpsc::Sender;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use chrono::NaiveDateTime;
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
@@ -52,6 +53,9 @@ pub struct AppState {
     pub move_counter: AtomicU64,
     pub ignore_moves: AtomicBool,
     pub stage_on: AtomicBool,
+    pub pairing: Arc<Mutex<phone::Pairing>>,
+    /// Open while the phone is allowed in.
+    pub phone_door: Mutex<Option<phone::Door>>,
 }
 
 type CmdResult<T> = Result<T, String>;
@@ -551,6 +555,78 @@ fn tasks_clear_done(state: tauri::State<AppState>, project_id: String) -> CmdRes
     state.db.lock().unwrap().tasks_clear_done(&project_id)
 }
 
+// ---------------- the phone ----------------
+
+/// The phone's side of the running app (see phone.rs and the phone/ folder).
+struct PhoneHost(AppHandle);
+
+impl phone::Host for PhoneHost {
+    fn call(&self, name: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let app = &self.0;
+        let state = app.state::<AppState>();
+        let cfg = phone::Cfg::from(&*state.settings.lock().unwrap());
+        let (value, touched) = phone::call(&mut state.db.lock().unwrap(), &cfg, name, args)?;
+        match touched {
+            phone::Touched::Nothing => {}
+            phone::Touched::Calendar => notify_changed(app),
+            phone::Touched::Board => {
+                let _ = app.emit("projects-changed", ());
+            }
+            phone::Touched::Checklist => {
+                let _ = app.emit("checklist-changed", ());
+            }
+        }
+        Ok(value)
+    }
+
+    fn asset(&self, path: &str) -> Option<Vec<u8>> {
+        // The resolver answers unknown paths with the app's own index.html.
+        let name = format!("phone/{path}");
+        let found = self.0.asset_resolver().iter().any(|(k, _)| k.trim_start_matches('/') == name);
+        found.then(|| self.0.asset_resolver().get(name)).flatten().map(|a| a.bytes)
+    }
+}
+
+/// Open or close the phone's door to match the switch.
+fn sync_phone_door(app: &AppHandle) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    let on = state.pairing.lock().unwrap().enabled();
+    let mut door = state.phone_door.lock().unwrap();
+    if !on {
+        *door = None;
+    } else if door.is_none() {
+        *door = Some(phone::open(phone::PORT, state.pairing.clone(), PhoneHost(app.clone()))?);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn phone_status(state: tauri::State<AppState>) -> phone::Status {
+    state.pairing.lock().unwrap().status()
+}
+
+#[tauri::command]
+fn phone_enable(app: AppHandle, state: tauri::State<AppState>, on: bool) -> CmdResult<phone::Status> {
+    state.pairing.lock().unwrap().set_enabled(on)?;
+    if let Err(e) = sync_phone_door(&app) {
+        let _ = state.pairing.lock().unwrap().set_enabled(false);
+        return Err(e);
+    }
+    Ok(phone_status(state))
+}
+
+#[tauri::command]
+fn phone_code(state: tauri::State<AppState>) -> phone::Status {
+    state.pairing.lock().unwrap().new_code();
+    phone_status(state)
+}
+
+#[tauri::command]
+fn phone_disconnect(state: tauri::State<AppState>) -> CmdResult<phone::Status> {
+    state.pairing.lock().unwrap().disconnect()?;
+    Ok(phone_status(state))
+}
+
 // ---------------- commands: voice ----------------
 
 #[tauri::command]
@@ -616,6 +692,11 @@ fn quit(app: AppHandle) {
 
 // ---------------- app ----------------
 
+/// The app's settings and the pages built into it.
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Open the calendar and settings *before* any window exists: config windows
@@ -629,6 +710,7 @@ pub fn run() {
     let _ = std::fs::create_dir_all(&data_dir);
     let db = Db::open(&data_dir.join("elise.db")).expect("couldn't open Elise's calendar database");
     let settings = settings::load(&data_dir);
+    let pairing = Arc::new(Mutex::new(phone::Pairing::load(data_dir.join("phone.json"))));
 
     tauri::Builder::default()
         .manage(AppState {
@@ -644,6 +726,8 @@ pub fn run() {
             move_counter: AtomicU64::new(0),
             ignore_moves: AtomicBool::new(false),
             stage_on: AtomicBool::new(false),
+            pairing,
+            phone_door: Mutex::new(None),
         })
         .manage(voice::Voice::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app, false)))
@@ -706,6 +790,9 @@ pub fn run() {
             );
             if let Err(e) = started {
                 eprintln!("connector: {e}");
+            }
+            if let Err(e) = sync_phone_door(&handle) {
+                eprintln!("phone: {e}");
             }
 
             if settings.hover_mode {
@@ -793,6 +880,10 @@ pub fn run() {
             task_remove,
             tasks_reorder,
             tasks_clear_done,
+            phone_status,
+            phone_enable,
+            phone_code,
+            phone_disconnect,
             voice_listen,
             voice_cancel,
             voice_finish,
@@ -806,7 +897,7 @@ pub fn run() {
             is_calendar_visible,
             quit,
         ])
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("error while building Elise")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {

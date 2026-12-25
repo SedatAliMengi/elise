@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="night">#0a0710</color>
+    <style name="Elise" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/night</item>
+        <item name="android:colorAccent">#8a5cff</item>
+        <item name="android:windowSplashScreenBackground">@color/night</item>
+    </style>
+</resources>

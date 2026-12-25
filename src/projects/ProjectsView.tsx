@@ -2,7 +2,7 @@ import { AnimatePresence, motion, useMotionValue } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import Eye from "../components/Eye";
 import { ASPECT } from "../components/eyeArt";
-import { api, ELISE_LIST, NORMAL_LIST } from "../lib/api";
+import { api, ELISE_LIST, NORMAL_LIST, on } from "../lib/api";
 import { tint, useNihil } from "../lib/mode";
 import type { EyeState, Product, Project, ProjectGroup, ProjectsBoard, ProjectStatus, ProjectTask } from "../lib/types";
 import { columnAt, columnsOf, dissolve, drop, GROUP_HEAD, layoutOf, sameTarget, targetAt, withColumns, type Box, type Dragged, type Target } from "./arrange";
@@ -92,6 +92,8 @@ export default function ProjectsView({ onClose, onError }: Props) {
       .catch((e) => onError(String(e)));
   }, [onError]);
   useEffect(reload, [reload]);
+  // Ticked or added on the phone.
+  useEffect(() => on("projects-changed", reload), [reload]);
 
   /** Optimistic: the screen changes at once; on failure, say so and reload the truth. */
   const run = useCallback(

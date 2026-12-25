@@ -109,6 +109,14 @@ export interface YearPrompt {
 
 export type EyeState = "appearing" | "idle" | "listening" | "thinking" | "speaking" | "error" | "vanishing" | "closed";
 
+export interface PhoneStatus {
+  enabled: boolean;
+  paired: boolean;
+  /** The code to type on the phone, while one is waiting. */
+  code: string | null;
+  port: number;
+}
+
 export interface VoiceStatus {
   available: boolean;
   message: string;

@@ -177,6 +177,13 @@
         case "checklist_add": { const it = { id: "n" + Date.now(), year: args.year, text: args.text, done: false, doneAt: null }; LIST.push(it); return it; }
         case "checklist_set_done": LIST.find((i) => i.id === args.id).done = args.done; return null;
         case "checklist_remove": LIST.splice(LIST.findIndex((i) => i.id === args.id), 1); return null;
+        case "phone_status": case "phone_enable": case "phone_code": case "phone_disconnect": {
+          const p = (window.PHONE ??= { enabled: false, paired: false, code: null, port: 14780 });
+          if (cmd === "phone_enable") Object.assign(p, { enabled: args.on, code: null });
+          if (cmd === "phone_code") { p.code = "042817"; setTimeout(() => Object.assign(p, { code: null, paired: true }), 4000); }
+          if (cmd === "phone_disconnect") p.paired = false;
+          return { ...p };
+        }
         case "projects_get": return JSON.parse(JSON.stringify(BOARD));
         case "project_add": { const p = { id: uid(), name: args.name, color: PCOLORS[BOARD.projects.length % PCOLORS.length], status: null, groupId: null, col: null, position: 999 + BOARD.projects.length, tasks: [] }; BOARD.projects.push(p); saveBoard(); return JSON.parse(JSON.stringify(p)); }
         case "project_update": { const p = BOARD.projects.find((p) => p.id === args.id); p.name = args.name; p.color = args.color; saveBoard(); return null; }

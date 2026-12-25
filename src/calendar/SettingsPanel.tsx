@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { speak } from "../lib/speech";
 import type { Settings } from "../lib/types";
 import { useVoiceStatus } from "../lib/useSettings";
+import PhoneSettings from "./PhoneSettings";
 
 interface Props {
   settings: Settings;
@@ -274,6 +275,8 @@ export default function SettingsPanel({ settings, onClose, onOpenStorage }: Prop
               </button>
             </div>
           </section>
+
+          <PhoneSettings />
 
           {/* Out of the way on purpose: a one-time copy to or from other calendar apps. */}
           <details className="set-file">

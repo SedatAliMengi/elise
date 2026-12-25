@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && npm run build:phone",
+    "build:phone": "tsc -p phone && vite build -c phone/vite.config.ts",
+    "phone": "node phone/try.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "cd src-tauri && cargo test",

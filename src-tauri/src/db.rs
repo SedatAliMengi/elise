@@ -32,6 +32,12 @@ impl Db {
         Self::init(conn)
     }
 
+    /// Goes up with every change made through this connection (the phone asks
+    /// for it to know when to reload).
+    pub fn revision(&self) -> DbResult<i64> {
+        self.conn.query_row("SELECT total_changes()", [], |r| r.get(0)).map_err(e)
+    }
+
     #[cfg(test)]
     pub fn memory() -> DbResult<Self> {
         Self::init(Connection::open_in_memory().map_err(e)?)
