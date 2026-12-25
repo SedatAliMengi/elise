@@ -97,7 +97,13 @@ pub fn edit(db: &mut Db, id: &str, occ_start: Option<NaiveDateTime>, scope: Scop
         Scope::All => unreachable!(),
     }
     changes.push(db.upsert(old)?.1);
+    // A new event of its own, with reminders of its own: the series keeps the
+    // old ones. (With the old ids the save failed after the occurrence had
+    // already been taken out of the series.)
     edited.id.clear();
+    for r in edited.reminders.iter_mut() {
+        r.id.clear();
+    }
     let (saved, c) = db.upsert(edited)?;
     changes.push(c);
     Ok((saved, changes))
@@ -146,6 +152,31 @@ mod tests {
             "recurrence": {"freq": "weekly"}
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn splitting_a_series_that_has_reminders() {
+        use crate::model::Reminder;
+        for scope in [Scope::This, Scope::Following] {
+            let mut db = Db::memory().unwrap();
+            let ev: Event = serde_json::from_value(serde_json::json!({
+                "title": "Gym", "start": "2031-05-05T18:00:00", "end": "2031-05-05T19:00:00",
+                "recurrence": {"freq": "weekly"}, "reminders": [{"offsetMin": 30}]
+            }))
+            .unwrap();
+            let series = create(&mut db, ev).unwrap().0;
+            let occ = series.start + Duration::days(14);
+            let moved = Event { start: occ + Duration::hours(2), end: Some(occ + Duration::hours(3)), ..series.clone() };
+            let (one, changes) = edit(&mut db, &series.id, Some(occ), scope, moved).unwrap();
+            let old = db.get_event(&series.id).unwrap().unwrap();
+            let offsets = |e: &Event| e.reminders.iter().map(|r: &Reminder| r.offset_min).collect::<Vec<_>>();
+            assert_eq!((offsets(&old), offsets(&one)), (vec![Some(30)], vec![Some(30)]));
+            assert_ne!(old.reminders[0].id, one.reminders[0].id);
+            let (a, b) = (series.start, series.start + Duration::days(28));
+            assert_eq!(list_occurrences(&db, a, b).unwrap().len(), 4, "no evening went missing");
+            db.revert(&changes).unwrap();
+            assert_eq!(db.all_events().unwrap().len(), 1);
+        }
     }
 
     #[test]
