@@ -89,6 +89,15 @@ h2 {
 .wide {
   width: 100%;
 }
+.away {
+  margin: 0 16px 6px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+.offline p {
+  margin: 0 0 8px;
+}
 .offline,
 .tell {
   margin: 4px 16px;
@@ -517,9 +526,4 @@ li.done .line__text {
   min-height: 48px;
   color: #ff8a8a;
 }
-.line__text small {
-  display: block;
-  margin-top: 2px;
-  font-size: 13px;
-  color: var(--text-dim);
-}
+

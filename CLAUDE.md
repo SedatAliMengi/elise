@@ -23,10 +23,13 @@ Tauri 2 (Rust) + React/TS/Vite. Single user ("Enigma"), local only.
     `%USERPROFILE%\.elise\connector.json`), `call()` runs the tools; the MCP program is `connector/elise-mcp.mjs` (Node, no
     packages; tests `node connector/test-mcp.mjs`). **Rules: task lists and products are read only through it; no file, settings or
     API-key access; every input that feeds date maths is range-checked (`llm::sane_input`) because release builds abort on panic.**
-  - `phone.rs` the phone's door (tests in `phone_tests.rs`): serves the page built from `phone/` (into `dist/phone`) and runs an
-    allow-list of commands (`call()`) on 127.0.0.1:14780 only. Off by default, one phone paired by code (`phone.json`), switch in
-    Settings → Phone. **Separate from the connector:** the owner is tapping, so task lists and products can be changed; removing
-    projects/products, files, settings, the API key and **typed/spoken commands** stay on the laptop (owner's choice, 2026-12-25: the phone is for the calendar and projects). Every date from the phone goes through `sane_event` / `sane_range`.
+  - `phone.rs` pairing and the cable door (127.0.0.1:14780, `pair` + `sync`, also serves the page from `dist/phone` for a browser);
+    `phone_lan.rs` the Wi-Fi door (0.0.0.0:14781 TCP + UDP, sealed with the pairing key, which is never sent; anything else gets silence);
+    `phone_sync.rs` one exchange: applies the phone's changes in order, once each (`phone_ops`), **the newer change wins** (`touched`, filled by
+    SQLite triggers), product notes keep both texts, and returns the whole state. Off by default, one phone, switch in Settings → Phone.
+    **Separate from the connector:** the owner is tapping, so task lists and products can be changed; removing projects/products, files,
+    settings, the API key and **typed/spoken commands** stay on the laptop (owner's choice, 2026-12-25). Every event from the phone goes through `sane_event`.
+    Tests bind to 127.0.0.1 only (0.0.0.0 makes Windows ask about the firewall).
   - `storage.rs` File sizes (Settings → Custom functions): read-only scan of the drives, games found via launchers.
     **Owner's rule (2026-11-26): Elise must never delete, move or uninstall anything.** Only "Show in folder".
   - `ics.rs` calendar file import/export (Settings, folded at the bottom on purpose; one-time copy, not a sync).
@@ -37,11 +40,14 @@ Tauri 2 (Rust) + React/TS/Vite. Single user ("Enigma"), local only.
   - `tray.rs`, `settings.rs` (JSON settings + API key in Windows Credential Manager via `keyring`).
   - `lib.rs` AppState, Tauri commands, setup.
 - `phone/` — the phone version (README there): its own page, reusing the eye, `EventEditor` and colours from `src/`. Changing those changes the phone too.
-  Try it with `npm run phone` (made-up data, code 123456) or `preview_start` name `elise-phone`.
-  **`phone/android/` = the Android app** (`com.enigma.elise.phone`): the same page packed in a small WebView app, built without Gradle: `npm run build:phone`,
-  then `node phone/android/build.mjs` → `installer/Elise-phone.apk`; install with `adb install -r`. The app carries the page's requests to the door (`Laptop.java`:
-  private link if on, else the cable; **the owner said no to Tailscale**, 2026-12-25: next idea is the home Wi-Fi, proposed, not approved). `phone/src/offline.ts`: last-seen copy to read, and ideas + product notes that wait for the laptop; nothing else is queued.
-  The laptop's private address goes in `phone/android/laptop.txt` (git-ignored). A page change needs a new app too, not only a new Elise.
+  Try it with `npm run phone` (made-up data, code 123456; `node phone/try.mjs --port=14900` while the real Elise runs) or `preview_start` name `elise-phone`.
+  **The phone has a full copy and works alone** (`store.ts` = copy + changes that wait, `model.ts` = what each change does, `recur.ts` = repeats and
+  reminder times). **`recur.rs`/`events.rs` and `recur.ts`/`model.ts` are the same rules twice: after changing either, run `node phone/test/same.mjs`**
+  (random changes on both sides, compared); `node phone/test/sealed.mjs` checks the Wi-Fi conversation.
+  **`phone/android/` = the Android app** (`com.enigma.elise.phone`), built without Gradle: `npm run build:phone`, then `node phone/android/build.mjs` →
+  `installer/Elise-phone.apk`; install with `adb install -r`. `Store` keeps the files, `Sync` + `Laptop` + `Sealed` exchange (cable first, then Wi-Fi),
+  `SyncJob` does it with the app closed (~15 min, Wi-Fi only), `Reminders` = ordinary notifications, no voice. A page change needs a new app too.
+  **No Tailscale** (owner, 2026-12-25), **no Google Drive, ever** (2026-12-27), no other account or extra app.
 - `src/` — `main.tsx` routes `?window=overlay` to `overlay/OverlayApp`, else `calendar/CalendarApp`.
   - `components/Eye.tsx` the eye (SVG + motion); states appearing/idle/listening/thinking/speaking/error/vanishing/closed.
     The design itself (the "model") lives in `components/eyeArt.ts`: outlines traced from the owner's art, the detailed surfaces

@@ -1,7 +1,8 @@
 package com.enigma.elise;
 
+import android.Manifest;
 import android.app.Activity;
-import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
@@ -20,6 +21,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /** Shows the phone page (phone/src), which is packed inside the app. */
@@ -28,15 +30,14 @@ public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
 
     private final ExecutorService work = Executors.newFixedThreadPool(4);
-    private Laptop laptop;
-    private SharedPreferences store;
     private WebView web;
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        laptop = new Laptop(getString(R.string.laptop));
-        store = getSharedPreferences("elise", MODE_PRIVATE);
+        if (!Store.key(this).isEmpty()) SyncJob.schedule(this);
+        Reminders.check(this);
+        askToNotify();
 
         web = new WebView(this);
         web.setBackgroundColor(getColor(R.color.night));
@@ -80,38 +81,101 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    /** What the page may ask of the app. Only the page inside the app is ever loaded. */
+    /** Android asks once; the owner can change it in the phone's own settings. */
+    private void askToNotify() {
+        if (Build.VERSION.SDK_INT < 33 || Store.key(this).isEmpty()) return;
+        String p = Manifest.permission.POST_NOTIFICATIONS;
+        if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) requestPermissions(new String[] {p}, 1);
+    }
+
+    /** What the page may ask of the app (phone/src/store.ts). Only the page inside the app is ever loaded. */
     private final class Bridge {
-        @JavascriptInterface
-        public void send(String id, String path, String key, String body) {
-            if (!path.matches("/api/[a-z_]{1,40}")) return;
-            work.execute(() -> {
-                Laptop.Answer a = laptop.post(path, key, body);
-                String js = "eliseAnswer(" + JSONObject.quote(id) + "," + a.status + "," + JSONObject.quote(a.body) + ")";
-                runOnUiThread(() -> {
-                    if (!isDestroyed()) web.evaluateJavascript(js, null);
-                });
+        private void answer(String id, int status, String body) {
+            String js = "eliseAnswer(" + JSONObject.quote(id) + "," + status + "," + JSONObject.quote(body) + ")";
+            runOnUiThread(() -> {
+                if (!isDestroyed()) web.evaluateJavascript(js, null);
             });
         }
 
         @JavascriptInterface
-        public void keep(String text) {
-            store.edit().putString("waiting", text).commit();
+        public void sync(String id) {
+            work.execute(() -> answer(id, Sync.run(getApplicationContext()), ""));
+        }
+
+        @JavascriptInterface
+        public void pair(String id, String code) {
+            work.execute(() -> {
+                Laptop.Answer a = Laptop.pair("{\"code\":" + JSONObject.quote(code) + "}");
+                try {
+                    JSONObject j = new JSONObject(a.body);
+                    if (j.getBoolean("ok")) {
+                        Store.connect(getApplicationContext(), j.getString("result"));
+                        SyncJob.schedule(getApplicationContext());
+                        runOnUiThread(MainActivity.this::askToNotify);
+                        answer(id, 200, "");
+                    } else answer(id, 400, j.getString("error"));
+                } catch (JSONException e) {
+                    answer(id, 0, "");
+                }
+            });
         }
 
         @JavascriptInterface
         public String key() {
-            return store.getString("key", "");
+            return Store.key(MainActivity.this).isEmpty() ? "" : "yes"; // the page needs no more than that
         }
 
         @JavascriptInterface
-        public void setKey(String key) {
-            store.edit().putString("key", key).commit();
+        public String snapshot() {
+            return Store.read(MainActivity.this, Store.SNAPSHOT);
         }
 
+        @JavascriptInterface
+        public String queue() {
+            return Store.queue(MainActivity.this).toString();
+        }
+
+        @JavascriptInterface
+        public int stamp() {
+            return Store.stamp();
+        }
+
+        @JavascriptInterface
+        public int push(String op) throws JSONException {
+            int n = Store.push(MainActivity.this, op);
+            SyncJob.somethingWaits(MainActivity.this);
+            return n;
+        }
+
+        @JavascriptInterface
+        public int swap(String old, String op) throws JSONException {
+            return Store.swap(MainActivity.this, old, op);
+        }
+
+        @JavascriptInterface
+        public void remind(String list) {
+            Reminders.set(MainActivity.this, list);
+        }
+
+        @JavascriptInterface
+        public String notes() {
+            return Store.notes(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void clearNotes() {
+            Store.prefs(MainActivity.this).edit().remove("notes").commit();
+        }
+
+        /** Ideas and notes kept by the first version of the app, until they are brought over. */
         @JavascriptInterface
         public String kept() {
-            return store.getString("waiting", "");
+            return Store.prefs(MainActivity.this).getString("waiting", "");
+        }
+
+        @JavascriptInterface
+        public void keep(String text) {
+            Store.prefs(MainActivity.this).edit().putString("waiting", text).commit();
         }
     }
 

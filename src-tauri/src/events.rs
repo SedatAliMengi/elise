@@ -46,15 +46,26 @@ pub fn create(db: &mut Db, mut ev: Event) -> DbResult<(Event, Vec<Change>)> {
     Ok((saved, vec![c]))
 }
 
+/// Does this change concern the event as a whole, not a part of a series? "This and
+/// following" from the first occurrence on does: cutting there would leave an empty series.
+pub fn whole(series: &Event, occ: NaiveDateTime, scope: Scope) -> bool {
+    series.recurrence.is_none() || scope == Scope::All || (scope == Scope::Following && count_before(series, occ) == 0)
+}
+
 /// Edit an event. `edited.start/end` describe the edited *occurrence*;
 /// `occ_start` is the original start of that occurrence (None = the series start).
-pub fn edit(db: &mut Db, id: &str, occ_start: Option<NaiveDateTime>, scope: Scope, mut edited: Event) -> DbResult<(Event, Vec<Change>)> {
+pub fn edit(db: &mut Db, id: &str, occ_start: Option<NaiveDateTime>, scope: Scope, edited: Event) -> DbResult<(Event, Vec<Change>)> {
+    edit_as(db, id, occ_start, scope, edited, String::new())
+}
+
+/// The same; an occurrence split off a series gets `new_id` (empty: a fresh one).
+pub fn edit_as(db: &mut Db, id: &str, occ_start: Option<NaiveDateTime>, scope: Scope, mut edited: Event, new_id: String) -> DbResult<(Event, Vec<Change>)> {
     let series = load(db, id)?;
     let occ_start = occ_start.unwrap_or(series.start);
     let is_series = series.recurrence.is_some();
     let len = edited.end.map(|e| e - edited.start);
 
-    if !is_series || scope == Scope::All || (scope == Scope::Following && occ_start.date() <= series.start.date()) {
+    if whole(&series, occ_start, scope) {
         let mut next = edited.clone();
         next.id = series.id.clone();
         next.parent_id = series.parent_id.clone();
@@ -100,7 +111,7 @@ pub fn edit(db: &mut Db, id: &str, occ_start: Option<NaiveDateTime>, scope: Scop
     // A new event of its own, with reminders of its own: the series keeps the
     // old ones. (With the old ids the save failed after the occurrence had
     // already been taken out of the series.)
-    edited.id.clear();
+    edited.id = new_id;
     for r in edited.reminders.iter_mut() {
         r.id.clear();
     }
@@ -113,10 +124,7 @@ pub fn edit(db: &mut Db, id: &str, occ_start: Option<NaiveDateTime>, scope: Scop
 pub fn remove(db: &mut Db, id: &str, occ_start: Option<NaiveDateTime>, scope: Scope) -> DbResult<Vec<Change>> {
     let series = load(db, id)?;
     let occ = occ_start.unwrap_or(series.start);
-    let whole = series.recurrence.is_none()
-        || scope == Scope::All
-        || (scope == Scope::Following && occ.date() <= series.start.date());
-    if whole {
+    if whole(&series, occ, scope) {
         return Ok(db.delete(id)?.into_iter().collect());
     }
     let mut next = series.clone();
@@ -203,6 +211,17 @@ mod tests {
         e.end = Some(dt("2026-10-12 20:00"));
         let (saved, _) = edit(&mut db, &s.id, Some(dt("2026-10-12 18:00")), Scope::All, e).unwrap();
         assert_eq!(saved.start, dt("2026-10-05 19:00"));
+    }
+
+    #[test]
+    fn cutting_at_the_first_occurrence_leaves_no_empty_series() {
+        // Starts on a Monday, but only repeats on Wednesdays: the 7th is the first.
+        for rec in [serde_json::json!({"freq": "weekly", "byWeekday": [2], "count": 4}), serde_json::json!({"freq": "weekly", "byWeekday": [2]})] {
+            let mut db = Db::memory().unwrap();
+            let (s, _) = create(&mut db, Event { recurrence: serde_json::from_value(rec).unwrap(), ..weekly() }).unwrap();
+            remove(&mut db, &s.id, Some(dt("2026-10-07 18:00")), Scope::Following).unwrap();
+            assert!(db.all_events().unwrap().is_empty());
+        }
     }
 
     #[test]

@@ -26,6 +26,8 @@ uuid = { version = "1", features = ["v4"] }
 keyring = { version = "3", features = ["windows-native"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rayon = "1"
+# Already inside reqwest; seals what goes to the phone over Wi-Fi (phone_lan.rs).
+ring = "0.17"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"

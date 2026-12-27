@@ -114,7 +114,11 @@ export interface PhoneStatus {
   paired: boolean;
   /** The code to type on the phone, while one is waiting. */
   code: string | null;
-  port: number;
+  /** When the phone was last here, and how. */
+  last: string | null;
+  way: "cable" | "wifi" | null;
+  /** Why the connection couldn't be opened. */
+  trouble: string | null;
 }
 
 export interface VoiceStatus {

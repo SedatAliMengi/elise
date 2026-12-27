@@ -56,6 +56,6 @@ voice.log
 # local Claude preview settings
 .claude/
 
-# the Android app: build output, and the laptop's private address
+# the Android app: build output
 phone/android/build
-phone/android/laptop.txt
+phone/android/build-talk

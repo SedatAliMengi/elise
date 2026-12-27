@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { WAIT } from "./offline";
 
 export interface Line {
   id: string;
@@ -72,7 +71,6 @@ export default function Tasks({ tasks, placeholder, onAdd, onTick, onText, onRem
             ) : (
               <button className="line__text" disabled={!onText && !onRemove} onClick={() => setEdit({ id: t.id, text: t.text })}>
                 {t.text}
-                {t.id.startsWith(WAIT) && <small>Waiting for your laptop</small>}
               </button>
             )}
           </li>

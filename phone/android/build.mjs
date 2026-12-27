@@ -1,9 +1,8 @@
 // Builds the Android app:  node phone/android/build.mjs   ->  installer/Elise-phone.apk
 // Uses the Android SDK and Android Studio's Java directly; no Gradle, nothing downloaded.
 //   --test   a build that can be inspected from the PC, into the build folder only
-// laptop.txt (never in git) holds the laptop's address on the private link.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,12 +29,6 @@ if (!existsSync(join(page, "index.html"))) {
   console.error("Build the page first: npm run build:phone");
   process.exit(1);
 }
-const file = join(here, "laptop.txt");
-const laptop = existsSync(file) ? readFileSync(file, "utf8").trim() : "";
-if (laptop && !/^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(laptop)) {
-  console.error("laptop.txt must be a private-link address like 100.x.y.z");
-  process.exit(1);
-}
 
 rmSync(out, { recursive: true, force: true });
 for (const d of ["classes", "dex", "assets/page", "gen"]) mkdirSync(join(out, d), { recursive: true });
@@ -43,7 +36,6 @@ cpSync(page, join(out, "assets", "page"), { recursive: true });
 cpSync(join(here, "res"), join(out, "res"), { recursive: true });
 mkdirSync(join(out, "res", "mipmap-xxxhdpi"), { recursive: true });
 copyFileSync(join(here, "..", "public", "icon-512.png"), join(out, "res", "mipmap-xxxhdpi", "icon_art.png"));
-writeFileSync(join(out, "res", "values", "laptop.xml"), `<resources><string name="laptop" translatable="false">${laptop}</string></resources>`);
 
 // A newer build must have a higher number than the installed one: minutes since 2026.
 const code = Math.floor((Date.now() - Date.UTC(2026, 0, 1)) / 60000);
@@ -64,5 +56,5 @@ java("apksigner.jar", "com.android.apksigner.ApkSignerTool", ["sign", "--ks", jo
 if (test) console.log(`TEST BUILD ${join(out, "Elise-phone.apk")}`);
 else {
   copyFileSync(join(out, "Elise-phone.apk"), join(root, "installer", "Elise-phone.apk"));
-  console.log("DONE installer/Elise-phone.apk", laptop ? "(private link + cable)" : "(cable only: no laptop.txt)");
+  console.log("DONE installer/Elise-phone.apk");
 }

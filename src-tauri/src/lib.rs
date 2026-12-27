@@ -8,6 +8,8 @@ mod llm;
 mod model;
 mod overlay;
 mod phone;
+mod phone_lan;
+mod phone_sync;
 mod projects;
 mod recur;
 mod scheduler;
@@ -56,6 +58,7 @@ pub struct AppState {
     pub pairing: Arc<Mutex<phone::Pairing>>,
     /// Open while the phone is allowed in.
     pub phone_door: Mutex<Option<phone::Door>>,
+    pub phone_lan: Mutex<Option<phone_lan::Lan>>,
 }
 
 type CmdResult<T> = Result<T, String>;
@@ -562,20 +565,24 @@ struct PhoneHost(AppHandle);
 
 impl phone::Host for PhoneHost {
     fn call(&self, name: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        use phone_sync::Touched;
+        if name != "sync" {
+            return Err("The phone can't do that.".into());
+        }
         let app = &self.0;
         let state = app.state::<AppState>();
-        let cfg = phone::Cfg::from(&*state.settings.lock().unwrap());
-        let (value, touched) = phone::call(&mut state.db.lock().unwrap(), &cfg, name, args)?;
-        match touched {
-            phone::Touched::Nothing => {}
-            phone::Touched::Calendar => notify_changed(app),
-            phone::Touched::Board => {
-                let _ = app.emit("projects-changed", ());
-            }
-            phone::Touched::Checklist => {
-                let _ = app.emit("checklist-changed", ());
-            }
+        let cfg = phone_sync::Cfg::from(&*state.settings.lock().unwrap());
+        let (mut value, touched) = phone_sync::sync(&mut state.db.lock().unwrap(), &cfg, args)?;
+        if touched.contains(&Touched::Calendar) {
+            notify_changed(app);
         }
+        if touched.contains(&Touched::Board) {
+            let _ = app.emit("projects-changed", ());
+        }
+        if touched.contains(&Touched::Checklist) {
+            let _ = app.emit("checklist-changed", ());
+        }
+        value["host"] = serde_json::json!(phone_lan::address());
         Ok(value)
     }
 
@@ -587,15 +594,25 @@ impl phone::Host for PhoneHost {
     }
 }
 
-/// Open or close the phone's door to match the switch.
+/// Open or close the phone's doors (cable and home Wi-Fi) to match the switch.
 fn sync_phone_door(app: &AppHandle) -> CmdResult<()> {
     let state = app.state::<AppState>();
     let on = state.pairing.lock().unwrap().enabled();
     let mut door = state.phone_door.lock().unwrap();
+    let mut lan = state.phone_lan.lock().unwrap();
     if !on {
         *door = None;
-    } else if door.is_none() {
+        *lan = None;
+        return Ok(());
+    }
+    if door.is_none() {
         *door = Some(phone::open(phone::PORT, state.pairing.clone(), PhoneHost(app.clone()))?);
+    }
+    if lan.is_none() {
+        // The cable works without it, so this is said in Settings, not a failure.
+        let opened = phone_lan::open(std::net::Ipv4Addr::UNSPECIFIED, phone_lan::PORT, state.pairing.clone(), PhoneHost(app.clone()));
+        state.pairing.lock().unwrap().trouble = opened.as_ref().err().cloned();
+        *lan = opened.ok();
     }
     Ok(())
 }
@@ -728,6 +745,7 @@ pub fn run() {
             stage_on: AtomicBool::new(false),
             pairing,
             phone_door: Mutex::new(None),
+            phone_lan: Mutex::new(None),
         })
         .manage(voice::Voice::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app, false)))

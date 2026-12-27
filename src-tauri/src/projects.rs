@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::db::Db;
+use crate::db::{new_id, Db};
 
 /// The id of Elise's own list (not a project).
 pub const ELISE_LIST: &str = "elise";
@@ -125,12 +125,17 @@ pub fn board(db: &Db) -> Result<ProjectsBoard, String> {
 }
 
 pub fn add_project(db: &Db, name: &str) -> Result<Project, String> {
+    add_project_as(db, new_id(), name)
+}
+
+/// The same under an id the phone chose (so are the other `_as` ones).
+pub fn add_project_as(db: &Db, id: String, name: &str) -> Result<Project, String> {
     let name = clean(name, MAX_NAME, "Give the project a name.")?;
     let n = db.project_count()?;
     if n >= MAX_PROJECTS {
         return Err(format!("At most {MAX_PROJECTS} projects fit around Elise."));
     }
-    db.project_add(&name, COLORS[n % COLORS.len()])
+    db.project_add(id, &name, COLORS[n % COLORS.len()])
 }
 
 pub fn update_project(db: &Db, id: &str, name: &str, color: &str) -> Result<(), String> {
@@ -176,11 +181,15 @@ pub fn arrange(db: &Db, columns: &[Vec<Entry>]) -> Result<(), String> {
 }
 
 pub fn add_product(db: &Db, name: &str) -> Result<Product, String> {
+    add_product_as(db, new_id(), name)
+}
+
+pub fn add_product_as(db: &Db, id: String, name: &str) -> Result<Product, String> {
     let name = clean(name, MAX_NAME, "Give the product a name.")?;
     if db.products()?.len() >= MAX_PRODUCTS {
         return Err(format!("At most {MAX_PRODUCTS} products."));
     }
-    db.product_add(&name, NOT_READY)
+    db.product_add(id, &name, NOT_READY)
 }
 
 pub fn update_product(db: &Db, id: &str, name: &str, status: &str) -> Result<(), String> {
@@ -259,9 +268,13 @@ fn group_of<'a>(p: &Project, groups: &'a [ProjectGroup]) -> Option<&'a str> {
 }
 
 pub fn add_task(db: &Db, list: &str, text: &str) -> Result<ProjectTask, String> {
+    add_task_as(db, new_id(), list, text)
+}
+
+pub fn add_task_as(db: &Db, id: String, list: &str, text: &str) -> Result<ProjectTask, String> {
     check_list(db, list)?;
     let text = clean(text, MAX_TEXT, "Write something to add.")?;
-    db.task_add(list, &text)
+    db.task_add(id, list, &text)
 }
 
 pub fn set_text(db: &Db, id: &str, text: &str) -> Result<(), String> {

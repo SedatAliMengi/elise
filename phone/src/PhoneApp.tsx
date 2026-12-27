@@ -1,13 +1,13 @@
-import { addMonths, startOfMonth } from "date-fns";
 import { AnimatePresence, motion } from "motion/react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Eye from "../../src/components/Eye";
-import { fromNaive, toNaive } from "../../src/lib/dates";
 import { requestMode } from "../../src/lib/mode";
 import type { EyeState } from "../../src/lib/types";
-import { api, type ElisePrefs, isOffline, isPaired, pair, say, watchPairing } from "./api";
+import { say } from "./api";
 import CalendarTab from "./CalendarTab";
+import type { Prefs } from "./model";
 import ProjectsTab from "./ProjectsTab";
+import { pair, store, sync } from "./store";
 
 type Tab = "calendar" | "projects";
 const TABS: [Tab, string][] = [
@@ -16,14 +16,14 @@ const TABS: [Tab, string][] = [
 ];
 /** How often to ask the laptop whether something changed there. */
 const ASK_EVERY = 4000;
+const ASK_AWAY = 15000;
 
 interface Shared {
-  prefs: ElisePrefs;
-  /** The laptop's clock: event times are its wall-clock times. */
+  prefs: Prefs;
   now: Date;
   /** Changes when the data did: reload. */
   rev: string;
-  /** After a change made here. */
+  /** Exchange with the laptop now. */
   refresh: () => void;
   /** A sentence at the bottom of the screen (errors). */
   tell: (e: unknown) => void;
@@ -32,8 +32,7 @@ const Ctx = createContext<Shared | null>(null);
 export const useElise = () => useContext(Ctx)!;
 
 export default function PhoneApp() {
-  const [paired, setPaired] = useState(isPaired);
-  useEffect(() => watchPairing(setPaired), []);
+  const paired = useSyncExternalStore(store.watch, store.paired);
   return paired ? <Connected /> : <Pair />;
 }
 
@@ -56,7 +55,7 @@ function Pair() {
     <main className="pair">
       <Eye state="idle" size={190} />
       <h1>Elise</h1>
-      <p>On your laptop, open Elise → Settings → Phone, press “Connect a phone”, and type the code here.</p>
+      <p>Plug the phone into your laptop. There, open Elise → Settings → Phone, press “Connect a phone”, and type the code here.</p>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -86,62 +85,47 @@ function Pair() {
 
 function Connected() {
   const [tab, setTab] = useState<Tab>("projects");
-  const [prefs, setPrefs] = useState<ElisePrefs | null>(api.lastState);
-  const [offline, setOffline] = useState(false);
-  /** Goes up when the laptop comes back: what was shown meanwhile may be old. */
-  const [back, setBack] = useState(0);
-  const was = useRef(false);
+  const version = useSyncExternalStore(store.watch, store.version);
+  const [now, setNow] = useState(() => new Date());
   const [eye, setEye] = useState<EyeState>("appearing");
   const [note, setNote] = useState("");
   const noteTimer = useRef(0);
+  const view = store.view();
+  const near = store.near();
+  const waiting = store.waiting();
+  const notes = store.notes();
 
-  const refresh = useCallback(() => {
-    api
-      .state()
-      .then((s) => {
-        if (was.current) setBack((n) => n + 1);
-        was.current = false;
-        setOffline(false);
-        // Re-render only for news: a change, or a new minute.
-        setPrefs((p) => (p && JSON.stringify({ ...p, now: "" }) === JSON.stringify({ ...s, now: "" }) && p.now.slice(0, 16) === s.now.slice(0, 16) ? p : s));
-      })
-      .catch((e) => {
-        if (!isOffline(e)) return;
-        was.current = true;
-        setOffline(true);
-        setPrefs((p) => {
-          const s = p && { ...p, now: toNaive(new Date()) };
-          return s && p.now.slice(0, 16) === s.now.slice(0, 16) ? p : s;
-        });
-      });
-  }, []);
-
+  // While the page is looked at, ask for news; less often with the laptop away.
+  // With the app closed, the app itself does it (phone/android, SyncJob).
   useEffect(() => {
-    const ask = () => document.visibilityState === "visible" && refresh();
-    ask();
-    const t = window.setInterval(ask, ASK_EVERY);
-    document.addEventListener("visibilitychange", ask);
+    let last = 0;
+    const look = () => {
+      if (document.visibilityState !== "visible") return;
+      setNow((n) => (Math.floor(n.getTime() / 60000) === Math.floor(Date.now() / 60000) ? n : new Date()));
+      if (Date.now() - last < (store.near() ? ASK_EVERY : ASK_AWAY) - 500) return;
+      last = Date.now();
+      sync();
+    };
+    const back = () => {
+      last = 0;
+      look();
+    };
+    look();
+    const t = window.setInterval(look, ASK_EVERY);
+    document.addEventListener("visibilitychange", back);
     const wake = window.setTimeout(() => setEye((s) => (s === "appearing" ? "idle" : s)), 900);
     return () => {
       clearInterval(t);
       clearTimeout(wake);
-      document.removeEventListener("visibilitychange", ask);
+      document.removeEventListener("visibilitychange", back);
     };
-  }, [refresh]);
+  }, []);
 
   // Nihil is switched on the laptop, by typing it to her; the phone follows.
-  const nihil = prefs?.nihil;
+  const nihil = view?.prefs.nihil;
   useEffect(() => {
     if (nihil !== undefined) requestMode(nihil);
   }, [nihil]);
-
-  // The months around now, so the calendar can be read without the laptop.
-  const rev = prefs?.rev;
-  useEffect(() => {
-    if (rev === undefined || offline) return;
-    const m = startOfMonth(new Date());
-    api.listOccurrences(toNaive(addMonths(m, -2)), toNaive(addMonths(m, 7))).catch(() => {});
-  }, [rev, back, offline]);
 
   const tell = useCallback((e: unknown) => {
     setNote(say(e));
@@ -149,17 +133,27 @@ function Connected() {
     noteTimer.current = window.setTimeout(() => setNote(""), 5000);
   }, []);
 
-  const shared = useMemo(() => prefs && { prefs, now: fromNaive(prefs.now), rev: `${prefs.rev}/${back}`, refresh, tell }, [prefs, back, refresh, tell]);
+  const shared = useMemo(() => view && { prefs: view.prefs, now, rev: String(version), refresh: sync, tell }, [view, now, version, tell]);
 
   return (
     <div className="phone">
       <header className="top">
         <Eye state={eye} size={96} title="Elise" />
       </header>
-      {offline && (
-        <p className="offline" role="status">
-          Your laptop is out of reach. Ideas and notes you write now are kept here and sent when it’s back.
+      {near === false && view && (
+        <p className="away" role="status">
+          Your laptop isn’t nearby. {waiting ? `${waiting} change${waiting === 1 ? " is" : "s are"} waiting for it.` : "Everything works; it catches up later."}
         </p>
+      )}
+      {notes.length > 0 && (
+        <div className="offline" role="alert">
+          {notes.map((n, i) => (
+            <p key={i}>{n}</p>
+          ))}
+          <button className="btn" onClick={store.clearNotes}>
+            OK
+          </button>
+        </div>
       )}
       {shared && (
         <Ctx.Provider value={shared}>
@@ -172,8 +166,11 @@ function Connected() {
           </main>
         </Ctx.Provider>
       )}
-      {!shared && !offline && <main className="wait">Waking Elise…</main>}
-      {!shared && offline && <main />}
+      {!shared && (
+        <main className="wait">
+          <p>{near === false ? "I need to reach your laptop once before I can show anything. Is it on, with Elise running?" : "Waking Elise…"}</p>
+        </main>
+      )}
       <AnimatePresence>
         {note && (
           <motion.p className="tell" role="alert" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} onClick={() => setNote("")}>

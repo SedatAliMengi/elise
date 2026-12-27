@@ -22,6 +22,10 @@ pub fn now() -> NaiveDateTime {
     n - chrono::Duration::nanoseconds(n.and_utc().timestamp_subsec_nanos() as i64)
 }
 
+pub fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
 pub struct Db {
     conn: Connection,
 }
@@ -135,6 +139,55 @@ impl Db {
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+            -- When something last changed (UTC seconds), so that a change waiting on
+            -- the phone doesn't overwrite a newer one made here (phone_sync.rs).
+            CREATE TABLE IF NOT EXISTS touched (
+                n INTEGER PRIMARY KEY AUTOINCREMENT,
+                key TEXT NOT NULL UNIQUE,
+                at INTEGER NOT NULL
+            );
+            -- The phone's changes already made here: one sent twice counts once.
+            CREATE TABLE IF NOT EXISTS phone_ops (
+                op TEXT PRIMARY KEY,
+                at INTEGER NOT NULL,
+                note TEXT
+            );
+            CREATE TRIGGER IF NOT EXISTS touch_event_new AFTER INSERT ON events BEGIN
+                DELETE FROM touched WHERE key = 'event:' || new.id;
+                INSERT INTO touched (key, at) VALUES ('event:' || new.id, CAST(strftime('%s','now') AS INTEGER));
+            END;
+            CREATE TRIGGER IF NOT EXISTS touch_event AFTER UPDATE ON events BEGIN
+                DELETE FROM touched WHERE key = 'event:' || new.id;
+                INSERT INTO touched (key, at) VALUES ('event:' || new.id, CAST(strftime('%s','now') AS INTEGER));
+            END;
+            CREATE TRIGGER IF NOT EXISTS touch_event_gone AFTER DELETE ON events BEGIN
+                DELETE FROM touched WHERE key = 'event:' || old.id;
+                INSERT INTO touched (key, at) VALUES ('event:' || old.id, CAST(strftime('%s','now') AS INTEGER));
+            END;
+            CREATE TRIGGER IF NOT EXISTS touch_task_text AFTER UPDATE OF text ON project_tasks WHEN new.text IS NOT old.text BEGIN
+                DELETE FROM touched WHERE key = 'text:' || new.id;
+                INSERT INTO touched (key, at) VALUES ('text:' || new.id, CAST(strftime('%s','now') AS INTEGER));
+            END;
+            CREATE TRIGGER IF NOT EXISTS touch_task_done AFTER UPDATE OF done ON project_tasks WHEN new.done IS NOT old.done BEGIN
+                DELETE FROM touched WHERE key = 'done:' || new.id;
+                INSERT INTO touched (key, at) VALUES ('done:' || new.id, CAST(strftime('%s','now') AS INTEGER));
+            END;
+            CREATE TRIGGER IF NOT EXISTS touch_task_gone AFTER DELETE ON project_tasks BEGIN
+                DELETE FROM touched WHERE key = 'text:' || old.id;
+                INSERT INTO touched (key, at) VALUES ('text:' || old.id, CAST(strftime('%s','now') AS INTEGER));
+            END;
+            CREATE TRIGGER IF NOT EXISTS touch_year_done AFTER UPDATE OF done ON checklist_items WHEN new.done IS NOT old.done BEGIN
+                DELETE FROM touched WHERE key = 'done:' || new.id;
+                INSERT INTO touched (key, at) VALUES ('done:' || new.id, CAST(strftime('%s','now') AS INTEGER));
+            END;
+            CREATE TRIGGER IF NOT EXISTS touch_project_tag AFTER UPDATE OF status ON projects WHEN new.status IS NOT old.status BEGIN
+                DELETE FROM touched WHERE key = 'tag:' || new.id;
+                INSERT INTO touched (key, at) VALUES ('tag:' || new.id, CAST(strftime('%s','now') AS INTEGER));
+            END;
+            CREATE TRIGGER IF NOT EXISTS touch_product AFTER UPDATE OF name, status ON products WHEN new.name IS NOT old.name OR new.status IS NOT old.status BEGIN
+                DELETE FROM touched WHERE key = 'tag:' || new.id;
+                INSERT INTO touched (key, at) VALUES ('tag:' || new.id, CAST(strftime('%s','now') AS INTEGER));
+            END;
             "#,
         )
         .map_err(e)?;
@@ -445,8 +498,7 @@ impl Db {
         })
     }
 
-    pub fn checklist_add(&self, year: i32, text: &str) -> DbResult<ChecklistItem> {
-        let id = uuid::Uuid::new_v4().to_string();
+    pub fn checklist_add(&self, id: String, year: i32, text: &str) -> DbResult<ChecklistItem> {
         self.conn
             .execute(
                 "INSERT INTO checklist_items (id, year, text, done, position, created_at)
@@ -608,8 +660,7 @@ impl Db {
         self.conn.query_row("SELECT COUNT(*) FROM projects", [], |r| r.get::<_, i64>(0)).map(|n| n as usize).map_err(e)
     }
 
-    pub fn project_add(&self, name: &str, color: &str) -> DbResult<Project> {
-        let id = uuid::Uuid::new_v4().to_string();
+    pub fn project_add(&self, id: String, name: &str, color: &str) -> DbResult<Project> {
         let position = self.next_position()?;
         self.conn
             .execute(
@@ -648,8 +699,7 @@ impl Db {
         rows.collect::<Result<_, _>>().map_err(e)
     }
 
-    pub fn product_add(&self, name: &str, status: &str) -> DbResult<Product> {
-        let id = uuid::Uuid::new_v4().to_string();
+    pub fn product_add(&self, id: String, name: &str, status: &str) -> DbResult<Product> {
         self.conn
             .execute(
                 "INSERT INTO products (id, name, status, position, created_at)
@@ -685,8 +735,7 @@ impl Db {
         tx.commit().map_err(e)
     }
 
-    pub fn task_add(&self, list: &str, text: &str) -> DbResult<ProjectTask> {
-        let id = uuid::Uuid::new_v4().to_string();
+    pub fn task_add(&self, id: String, list: &str, text: &str) -> DbResult<ProjectTask> {
         self.conn
             .execute(
                 "INSERT INTO project_tasks (id, project_id, text, done, position, created_at)
@@ -727,6 +776,36 @@ impl Db {
     pub fn tasks_clear_done(&self, list: &str) -> DbResult<()> {
         self.conn.execute("DELETE FROM project_tasks WHERE project_id = ?1 AND done = 1", [list]).map_err(e)?;
         Ok(())
+    }
+
+    // ---------- the phone's changes (phone_sync.rs) ----------
+
+    /// Is there a row with this id? `table` is always one of our own names.
+    pub fn has(&self, table: &'static str, id: &str) -> DbResult<bool> {
+        self.conn.query_row(&format!("SELECT 1 FROM {table} WHERE id = ?1"), [id], |_| Ok(())).optional().map(|r| r.is_some()).map_err(e)
+    }
+
+    /// When this last changed, in UTC seconds; None: not since Elise keeps track.
+    pub fn touched_at(&self, key: &str) -> DbResult<Option<i64>> {
+        self.conn.query_row("SELECT at FROM touched WHERE key = ?1", [key], |r| r.get(0)).optional().map_err(e)
+    }
+
+    pub fn touch_mark(&self) -> DbResult<i64> {
+        self.conn.query_row("SELECT COALESCE(MAX(n), 0) FROM touched", [], |r| r.get(0)).map_err(e)
+    }
+
+    /// Everything touched since the mark really changed at `at`, on the phone.
+    pub fn touch_restamp(&self, mark: i64, at: i64) -> DbResult<()> {
+        self.conn.execute("UPDATE touched SET at = ?2 WHERE n > ?1", params![mark, at]).map(|_| ()).map_err(e)
+    }
+
+    /// Some: this change of the phone's was made already, with what was said about it.
+    pub fn phone_op(&self, op: &str) -> DbResult<Option<Option<String>>> {
+        self.conn.query_row("SELECT note FROM phone_ops WHERE op = ?1", [op], |r| r.get(0)).optional().map_err(e)
+    }
+
+    pub fn phone_op_done(&self, op: &str, at: i64, note: Option<&str>) -> DbResult<()> {
+        self.conn.execute("INSERT OR REPLACE INTO phone_ops (op, at, note) VALUES (?1, ?2, ?3)", params![op, at, note]).map(|_| ()).map_err(e)
     }
 
     pub fn meta_get(&self, key: &str) -> DbResult<Option<String>> {

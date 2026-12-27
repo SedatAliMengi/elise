@@ -17,8 +17,6 @@ export default function CalendarTab() {
   /** The chosen day; the week, month or year around it is on screen. */
   const [day, setDay] = useState(() => startOfDay(now));
   const [occs, setOccs] = useState<Occ[]>([]);
-  /** Out of reach, and these days were never looked at: "nothing planned" would be a lie. */
-  const [unknown, setUnknown] = useState(false);
   const [find, setFind] = useState<string | null>(null);
   const { open, openEvent, create, editor } = useEditor();
 
@@ -33,16 +31,9 @@ export default function CalendarTab() {
     api
       .listOccurrences(a, b)
       .then((l) => {
-        if (old) return;
-        setOccs(l.map(hydrate));
-        setUnknown(false);
+        if (!old) setOccs(l.map(hydrate));
       })
-      .catch((e) => {
-        if (old) return;
-        setOccs([]);
-        setUnknown(true);
-        tell(e);
-      });
+      .catch(tell);
     return () => {
       old = true;
     };
@@ -130,7 +121,7 @@ export default function CalendarTab() {
               </div>
               <h2>{format(day, "EEEE d MMMM")}</h2>
               {agenda(day)}
-              {on(day).length === 0 && <p className="none">{unknown ? "I can’t show this month until your laptop is back." : "Nothing planned."}</p>}
+              {on(day).length === 0 && <p className="none">Nothing planned.</p>}
               <button className="btn primary wide" onClick={() => add(day)}>
                 Add event
               </button>

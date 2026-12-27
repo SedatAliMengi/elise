@@ -35,7 +35,7 @@ export function useEditor() {
 
   const which = (action: Ask["action"]) => new Promise<Scope | null>((done) => setAsk({ action, done }));
 
-  /** Closes only once Elise has it, so nothing typed is lost if the laptop is away. */
+  /** Closes once the change is kept, so nothing typed is lost. */
   const change = async (t: EditorTarget, action: Ask["action"], go: (scope: Scope) => Promise<unknown>) => {
     let scope: Scope = "all";
     if (!t.isNew && t.event.recurrence) {

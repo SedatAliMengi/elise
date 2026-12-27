@@ -29,7 +29,7 @@ Elise lives in the Windows tray. Say her name or press <kbd>Ctrl</kbd>+<kbd>Alt<
 
 ### On your phone
 
-A small Android app opens the Elise running on your PC: see and edit the calendar, projects and products. Without the PC it shows what it last saw, and keeps new ideas and product notes to send later. For now it connects over a USB cable. See [phone/README.md](phone/README.md).
+A small Android app with your calendar, projects and products. It works on its own, with or without internet, and reminds you with ordinary notifications. Whenever the phone and your PC are on the same Wi-Fi they update each other by themselves: no account, no cloud. See [phone/README.md](phone/README.md).
 
 ## How it works
 

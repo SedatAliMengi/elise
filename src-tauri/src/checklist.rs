@@ -65,6 +65,11 @@ pub fn view(db: &Db, year: i32, current: i32) -> Result<ChecklistView, String> {
 }
 
 pub fn add(db: &Db, year: i32, text: &str, current: i32) -> Result<ChecklistItem, String> {
+    add_as(db, crate::db::new_id(), year, text, current)
+}
+
+/// The same under an id the phone chose.
+pub fn add_as(db: &Db, id: String, year: i32, text: &str, current: i32) -> Result<ChecklistItem, String> {
     let a = access(year, current);
     if !a.view {
         return Err(FUTURE.into());
@@ -77,7 +82,7 @@ pub fn add(db: &Db, year: i32, text: &str, current: i32) -> Result<ChecklistItem
         return Err("Write something to add.".into());
     }
     let text: String = text.chars().take(MAX_TEXT).collect();
-    db.checklist_add(year, &text)
+    db.checklist_add(id, year, &text)
 }
 
 pub fn set_done(db: &Db, id: &str, done: bool, current: i32) -> Result<(), String> {

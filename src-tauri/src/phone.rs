@@ -1,16 +1,14 @@
-//! The phone's door: serves the phone page (built from the `phone/` folder) and
-//! runs what it asks for on the running Elise, so there is only one Elise.
+//! The phone's door over the cable, and who is allowed in at all.
 //!
-//! - Listens on 127.0.0.1 only, never on the network. The phone reaches it
-//!   through a USB cable (`adb reverse`) or a private link on this PC.
+//! - Listens on 127.0.0.1 only; the phone reaches it through a USB cable
+//!   (`adb reverse`). Pairing happens here and nowhere else. The home Wi-Fi has a
+//!   door of its own that knows only the paired phone: phone_lan.rs.
 //! - Off until the owner turns it on in Settings. One phone at a time, paired
 //!   with a six-digit code shown on the laptop; "Disconnect" forgets it.
-//! - Only the commands in `call()` exist here: no files, no settings, no API key.
+//! - After pairing there is one thing to ask for, `sync`: phone_sync.rs has
+//!   everything the phone can do.
 //! - Separate from the connector (Claude), whose rules are stricter: here it is
 //!   the owner tapping, so task lists and products can be changed.
-//!
-//! Release builds abort on panic, so everything that feeds date maths is checked
-//! first (`sane_event`, `sane_range`).
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -19,19 +17,16 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use chrono::{Datelike, NaiveDateTime};
+use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::connector::{new_token, read_head, same, Head, IO_TIMEOUT};
-use crate::db::Db;
-use crate::events::{self, Scope};
-use crate::model::Event;
-use crate::{checklist, projects, recur};
 
 /// Fixed, so the phone's home-screen icon keeps working.
 pub const PORT: u16 = 14780;
-const MAX_BODY: usize = 256 * 1024;
+/// The phone sends its changes in parts well below this.
+pub(crate) const MAX_BODY: usize = 1024 * 1024;
 /// Before pairing nobody gets to send more than a code.
 const MAX_PAIR_BODY: usize = 1024;
 /// A phone browser opens several connections at once.
@@ -60,6 +55,17 @@ pub struct Pairing {
     file: Option<PathBuf>,
     saved: Saved,
     code: Option<Code>,
+    /// When the phone was last here, and how it came. Since Elise started.
+    last: Option<(NaiveDateTime, Way)>,
+    /// Why the Wi-Fi way isn't open, if it should be.
+    pub trouble: Option<String>,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Way {
+    Cable,
+    Wifi,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -69,18 +75,20 @@ pub struct Status {
     pub paired: bool,
     /// The code to type on the phone, while one is waiting.
     pub code: Option<String>,
-    pub port: u16,
+    pub last: Option<NaiveDateTime>,
+    pub way: Option<Way>,
+    pub trouble: Option<String>,
 }
 
 impl Pairing {
     pub fn load(file: PathBuf) -> Self {
         let saved = std::fs::read_to_string(&file).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        Pairing { file: Some(file), saved, code: None }
+        Pairing { file: Some(file), saved, code: None, last: None, trouble: None }
     }
 
     #[cfg(test)]
-    fn in_memory() -> Self {
-        Pairing { file: None, saved: Saved { enabled: true, token: None }, code: None }
+    pub(crate) fn in_memory() -> Self {
+        Pairing { file: None, saved: Saved { enabled: true, token: None }, code: None, last: None, trouble: None }
     }
 
     fn save(&self) -> Result<(), String> {
@@ -100,8 +108,19 @@ impl Pairing {
             enabled: self.saved.enabled,
             paired: self.saved.token.is_some(),
             code: self.waiting().map(|c| c.code.clone()),
-            port: PORT,
+            last: self.last.map(|l| l.0),
+            way: self.last.map(|l| l.1),
+            trouble: self.trouble.clone(),
         }
+    }
+
+    pub fn seen(&mut self, way: Way) {
+        self.last = Some((crate::db::now(), way));
+    }
+
+    /// What the paired phone knows and nobody else; none while the switch is off.
+    pub fn key(&self) -> Option<String> {
+        self.saved.token.clone().filter(|_| self.saved.enabled)
     }
 
     pub fn enabled(&self) -> bool {
@@ -122,7 +141,7 @@ impl Pairing {
     }
 
     /// The right code, once, gives the phone its key; a phone paired before is out.
-    fn pair(&mut self, given: &str) -> Result<String, String> {
+    pub(crate) fn pair(&mut self, given: &str) -> Result<String, String> {
         const NO: &str = "That code isn't right, or it has run out. Get a new one in Elise's Settings on the laptop.";
         if self.waiting().is_none() {
             self.code = None;
@@ -139,6 +158,7 @@ impl Pairing {
         self.code = None;
         let token = new_token();
         self.saved.token = Some(token.clone());
+        self.last = None;
         self.save()?;
         Ok(token)
     }
@@ -151,220 +171,6 @@ impl Pairing {
 
     fn lets_in(&self, given: &str) -> bool {
         self.saved.enabled && self.saved.token.as_ref().is_some_and(|t| same(given.as_bytes(), t.as_bytes()))
-    }
-}
-
-// ---------- commands ----------
-
-/// What a command changed, so the laptop's windows can refresh.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Touched {
-    Nothing,
-    Calendar,
-    Board,
-    Checklist,
-}
-
-pub struct Cfg {
-    pub nihil: bool,
-    pub default_reminder_time: String,
-    pub default_event_minutes: i64,
-    pub week_starts_monday: bool,
-    pub time_24h: bool,
-}
-
-impl From<&crate::settings::Settings> for Cfg {
-    fn from(s: &crate::settings::Settings) -> Self {
-        Cfg {
-            nihil: s.nihil,
-            default_reminder_time: s.default_reminder_time.clone(),
-            default_event_minutes: s.default_event_minutes,
-            week_starts_monday: s.week_starts_monday,
-            time_24h: s.time_24h,
-        }
-    }
-}
-
-fn good_year(d: impl Datelike) -> bool {
-    (1970..=2200).contains(&d.year())
-}
-
-fn sane_range(from: NaiveDateTime, to: NaiveDateTime) -> Result<(), String> {
-    if !good_year(from) || !good_year(to) {
-        return Err("That date is outside the years 1970 to 2200.".into());
-    }
-    if to < from || to - from > chrono::Duration::days(400) {
-        return Err("That is too long a stretch to show.".into());
-    }
-    Ok(())
-}
-
-/// Refuses an event that the date maths, the scheduler or the screens can't handle.
-fn sane_event(ev: &Event) -> Result<(), String> {
-    const FAR: &str = "Dates must be between the years 1970 and 2200.";
-    if ev.title.trim().is_empty() {
-        return Err("Give the event a title.".into());
-    }
-    let long = |s: &Option<String>, max: usize| s.as_ref().is_some_and(|s| s.chars().count() > max);
-    if ev.title.chars().count() > 300 || long(&ev.location, 300) || long(&ev.notes, 10_000) {
-        return Err("That text is too long.".into());
-    }
-    if let Some(c) = &ev.color {
-        if c.len() != 7 || !c.starts_with('#') || !c[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("That isn't a colour.".into());
-        }
-    }
-    if !good_year(ev.start) || ev.end.is_some_and(|e| !good_year(e)) || ev.exdates.len() > 5000 || ev.exdates.iter().any(|d| !good_year(*d)) {
-        return Err(FAR.into());
-    }
-    if let Some(r) = &ev.recurrence {
-        if r.until.is_some_and(|d| !good_year(d)) {
-            return Err(FAR.into());
-        }
-        let days_ok = r.by_weekday.as_ref().is_none_or(|v| v.len() <= 7 && v.iter().all(|d| *d <= 6));
-        if !(1..=1000).contains(&r.interval) || r.count.is_some_and(|c| !(1..=10_000).contains(&c)) || !days_ok {
-            return Err("That repeat rule doesn't work.".into());
-        }
-    }
-    if ev.reminders.len() > 20 {
-        return Err("At most 20 reminders per event.".into());
-    }
-    for r in &ev.reminders {
-        // Up to two years before.
-        let offset_ok = r.offset_min.is_none_or(|m| (0..=1_051_200).contains(&m));
-        let time_ok = r.at_time.as_ref().is_none_or(|t| recur::parse_hhmm(t).is_some());
-        if !offset_ok || !time_ok || r.at.is_some_and(|d| !good_year(d)) || r.created_at.is_some_and(|d| !good_year(d)) {
-            return Err("That reminder doesn't work.".into());
-        }
-    }
-    Ok(())
-}
-
-/// One typed field of the request.
-fn arg<T: serde::de::DeserializeOwned>(a: &Value, k: &str) -> Result<T, String> {
-    serde_json::from_value(a.get(k).cloned().unwrap_or(Value::Null)).map_err(|_| format!("The phone sent a bad \"{k}\"."))
-}
-
-fn out<T: Serialize>(v: T) -> Result<Value, String> {
-    serde_json::to_value(v).map_err(|e| e.to_string())
-}
-
-/// Everything the phone can do: the calendar, the checklists, projects and
-/// products. Not talking to Elise (owner's choice). The names are the app's own
-/// command names; anything not listed doesn't exist for the phone.
-pub fn call(db: &mut Db, cfg: &Cfg, name: &str, a: &Value) -> Result<(Value, Touched), String> {
-    use Touched::*;
-    let year = checklist::current_year();
-    let id = || arg::<String>(a, "id");
-    let text = |k: &str| arg::<String>(a, k);
-    Ok(match name {
-        "state" => (
-            json!({
-                "now": crate::db::now(),
-                "rev": db.revision()?,
-                "nihil": cfg.nihil,
-                "defaultReminderTime": cfg.default_reminder_time,
-                "defaultEventMinutes": cfg.default_event_minutes,
-                "weekStartsMonday": cfg.week_starts_monday,
-                "time24h": cfg.time_24h,
-            }),
-            Nothing,
-        ),
-
-        // calendar
-        "list_occurrences" => {
-            let (from, to) = (arg(a, "from")?, arg(a, "to")?);
-            sane_range(from, to)?;
-            (out(events::list_occurrences(db, from, to)?)?, Nothing)
-        }
-        "search_events" => {
-            let q = text("query")?;
-            let found = if q.trim().is_empty() || q.len() > 300 { vec![] } else { db.search(&q, 50)? };
-            (out(found)?, Nothing)
-        }
-        "create_event" => {
-            let ev: Event = arg(a, "event")?;
-            sane_event(&ev)?;
-            (out(events::create(db, Event { parent_id: None, created_at: None, ..ev })?.0)?, Calendar)
-        }
-        "update_event" => {
-            let ev: Event = arg(a, "event")?;
-            sane_event(&ev)?;
-            let (occ, scope) = occurrence(a)?;
-            (out(events::edit(db, &id()?, occ, scope, ev)?.0)?, Calendar)
-        }
-        "delete_event" => {
-            let (occ, scope) = occurrence(a)?;
-            events::remove(db, &id()?, occ, scope)?;
-            (Value::Null, Calendar)
-        }
-
-        // projects, checklists, products
-        "projects_get" => (out(projects::board(db)?)?, Nothing),
-        "project_add" => (out(projects::add_project(db, &text("name")?)?)?, Board),
-        "project_update" => {
-            projects::update_project(db, &id()?, &text("name")?, &text("color")?)?;
-            (Value::Null, Board)
-        }
-        "project_set_status" => {
-            projects::set_status(db, &id()?, arg::<Option<String>>(a, "status")?.as_deref())?;
-            (Value::Null, Board)
-        }
-        "task_add" => (out(projects::add_task(db, &text("projectId")?, &text("text")?)?)?, Board),
-        "task_set_done" => {
-            db.task_set_done(&id()?, arg(a, "done")?)?;
-            (Value::Null, Board)
-        }
-        "task_set_text" => {
-            projects::set_text(db, &id()?, &text("text")?)?;
-            (Value::Null, Board)
-        }
-        "task_remove" => {
-            db.task_remove(&id()?)?;
-            (Value::Null, Board)
-        }
-        "product_add" => (out(projects::add_product(db, &text("name")?)?)?, Board),
-        "product_update" => {
-            projects::update_product(db, &id()?, &text("name")?, &text("status")?)?;
-            (Value::Null, Board)
-        }
-        "product_set_note" => {
-            projects::set_product_note(db, &id()?, &text("note")?)?;
-            (Value::Null, Board)
-        }
-
-        // yearly checklist
-        "checklist_get" => (out(checklist::view(db, arg(a, "year")?, year)?)?, Nothing),
-        "checklist_years" => {
-            let mut years = db.checklist_years()?;
-            years.retain(|y| *y < year);
-            years.insert(0, year);
-            (out(years)?, Nothing)
-        }
-        "checklist_add" => (out(checklist::add(db, arg(a, "year")?, &text("text")?, year)?)?, Checklist),
-        "checklist_set_done" => {
-            checklist::set_done(db, &id()?, arg(a, "done")?, year)?;
-            (Value::Null, Checklist)
-        }
-        "checklist_remove" => {
-            checklist::remove(db, &id()?, year)?;
-            (Value::Null, Checklist)
-        }
-        _ => return Err("The phone can't do that.".into()),
-    })
-}
-
-/// Which occurrences a change is for. A repeating event's occurrence always
-/// comes with a scope; it is never guessed.
-fn occurrence(a: &Value) -> Result<(Option<NaiveDateTime>, Scope), String> {
-    let occ: Option<NaiveDateTime> = arg(a, "occStart")?;
-    if occ.is_some_and(|d| !good_year(d)) {
-        return Err("Dates must be between the years 1970 and 2200.".into());
-    }
-    let scope: Option<Scope> = arg(a, "scope")?;
-    match (occ, scope) {
-        (Some(_), None) => Err("Which occurrences? The phone didn't say.".into()),
-        (occ, scope) => Ok((occ, scope.unwrap_or_default())),
     }
 }
 
@@ -507,7 +313,9 @@ fn handle<H: Host>(mut s: TcpStream, port: u16, pairing: &Mutex<Pairing>, host: 
         Ok(v) => v,
         Err(status) => return refuse(&mut s, status, "bad request"),
     };
-    match host.call(name, &args) {
+    let r = host.call(name, &args);
+    pairing.lock().unwrap().seen(Way::Cable);
+    match r {
         Ok(v) => answer(&mut s, 200, &json!({"ok": true, "result": v})),
         Err(e) => answer(&mut s, 200, &json!({"ok": false, "error": e})),
     }
